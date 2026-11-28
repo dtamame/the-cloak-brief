@@ -2,9 +2,12 @@ import { initializeApp, getApps, deleteApp, type FirebaseApp } from 'firebase/ap
 import { getAuth, signInAnonymously, type Auth } from 'firebase/auth';
 import {
   initializeAppCheck,
+  CustomProvider,
   ReCaptchaEnterpriseProvider,
   ReCaptchaV3Provider,
+  getToken as getAppCheckToken,
   type AppCheck,
+  type AppCheckToken,
 } from 'firebase/app-check';
 import {
   getRemoteConfig,
@@ -18,6 +21,7 @@ import { getAI, GoogleAIBackend, type AI } from 'firebase/ai';
 import type { FirebaseRuntimeConfig, FirebaseStatus, PrivacyMode, RemoteConfigValues } from './types';
 
 const SESSION_CONFIG_KEY = 'cloakbrief_runtime_firebase_config';
+const EXT_DEBUG_TOKEN_KEY = 'cloakbrief_ext_appcheck_debug_token';
 
 export const SDK_DEFAULT_CLOUD_MODEL = 'gemini-3.5-flash-lite';
 
@@ -167,6 +171,15 @@ export function getRemoteConfigValues(): RemoteConfigValues {
   return { ...cachedRemoteValues };
 }
 
+export function isChromeExtensionRuntime(): boolean {
+  const hasChromeRuntimeId =
+    typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id);
+  const isExtProtocol =
+    typeof window !== 'undefined' &&
+    window.location?.protocol === 'chrome-extension:';
+  return hasChromeRuntimeId || isExtProtocol;
+}
+
 function isProductionHostingDomain(): boolean {
   if (typeof window === 'undefined') return false;
   const host = window.location.hostname.toLowerCase();
@@ -174,14 +187,95 @@ function isProductionHostingDomain(): boolean {
 }
 
 function isLocalOrExtensionContext(): boolean {
+  if (isChromeExtensionRuntime()) return true;
   if (typeof window === 'undefined') return false;
-  const protocol = window.location.protocol;
   const hostname = window.location.hostname.toLowerCase();
-  return (
-    protocol === 'chrome-extension:' ||
-    hostname === 'localhost' ||
-    hostname === '127.0.0.1'
-  );
+  return hostname === 'localhost' || hostname === '127.0.0.1';
+}
+
+/**
+ * Parses a Protobuf Duration TTL string (e.g. "3600s") into milliseconds.
+ */
+export function parseProtobufTtlMs(ttl: string | undefined): number {
+  if (!ttl) return 3_600_000;
+  const match = ttl.match(/^([\d.]+)s$/);
+  if (!match || Number.isNaN(Number(match[1]))) {
+    return 3_600_000;
+  }
+  return Math.max(60_000, Math.round(Number(match[1]) * 1000));
+}
+
+function resolveExtensionDebugToken(config: FirebaseRuntimeConfig): string {
+  const configured = config.appCheckDebugToken?.trim();
+  if (configured && configured.toLowerCase() !== 'true') {
+    return configured;
+  }
+
+  if (typeof self !== 'undefined') {
+    const existingGlobal = (self as unknown as AppCheckDebugGlobal).FIREBASE_APPCHECK_DEBUG_TOKEN;
+    if (typeof existingGlobal === 'string' && existingGlobal.trim().length >= 16) {
+      return existingGlobal.trim();
+    }
+  }
+
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      const cached = window.sessionStorage.getItem(EXT_DEBUG_TOKEN_KEY);
+      if (cached && cached.length >= 16) {
+        return cached;
+      }
+      const generated = crypto.randomUUID().toUpperCase();
+      window.sessionStorage.setItem(EXT_DEBUG_TOKEN_KEY, generated);
+      return generated;
+    }
+  } catch {
+    // Fallback to ephemeral UUID if storage is restricted
+  }
+
+  return crypto.randomUUID().toUpperCase();
+}
+
+/**
+ * Exchanges a Firebase App Check debug token directly over HTTPS without loading
+ * any external reCAPTCHA script (100% Chrome Extension MV3 CSP compliant).
+ */
+export async function exchangeExtensionDebugToken(
+  config: Pick<FirebaseRuntimeConfig, 'projectId' | 'appId' | 'apiKey'>,
+  debugToken: string
+): Promise<AppCheckToken> {
+  const endpoint = `https://firebaseappcheck.googleapis.com/v1beta/projects/${encodeURIComponent(
+    config.projectId
+  )}/apps/${encodeURIComponent(config.appId)}:exchangeDebugToken?key=${encodeURIComponent(
+    config.apiKey
+  )}`;
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ debugToken }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    if (res.status === 403 || res.status === 401) {
+      throw new Error(
+        `App Check debug token rejected (HTTP ${res.status}). Register token "${debugToken}" in Firebase Console → App Check → Apps → Manage debug tokens, or paste your registered UUID in Config.`
+      );
+    }
+    throw new Error(
+      `App Check debug exchange failed (HTTP ${res.status}): ${errText.slice(0, 160)}`
+    );
+  }
+
+  const data = (await res.json()) as { token?: string; ttl?: string };
+  if (!data.token) {
+    throw new Error('App Check debug exchange response missing token.');
+  }
+
+  return {
+    token: data.token,
+    expireTimeMillis: Date.now() + parseProtobufTtlMs(data.ttl),
+  };
 }
 
 export async function initializeFirebaseServices(forceReinit = false): Promise<{
@@ -232,47 +326,75 @@ export async function initializeFirebaseServices(forceReinit = false): Promise<{
         appId: config.appId,
       });
 
-      // 1. App Check FIRST (Enterprise/V3 on web + Debug Token ONLY on dev/localhost/chrome-extension://)
-      // Production *.web.app / *.firebaseapp.com domains NEVER activate a debug token.
+      // 1. Environment-Aware App Check (initialized strictly BEFORE getAI)
+      // - Chrome Extension MV3 (chrome-extension:// or chrome.runtime.id):
+      //   NEVER instantiate ReCaptchaEnterpriseProvider/ReCaptchaV3Provider (blocked by MV3 CSP).
+      //   Use CustomProvider exchanging the debug token directly via Firebase App Check REST API.
+      // - Standard http:/https: Web Origins:
+      //   Use ReCaptchaEnterpriseProvider / ReCaptchaV3Provider; production *.web.app never uses debug tokens.
       let appCheckActive = false;
+      let appCheckNotice: string | null = null;
       if (typeof self !== 'undefined') {
         const debugTarget = self as unknown as AppCheckDebugGlobal;
+        const isExtRuntime = isChromeExtensionRuntime();
         const isProdHosting = isProductionHostingDomain();
-        const isExtensionProto =
-          typeof window !== 'undefined' && window.location.protocol === 'chrome-extension:';
-        const allowDebugToken = !isProdHosting && (import.meta.env.DEV || isLocalOrExtensionContext());
 
-        if (allowDebugToken) {
-          if (isExtensionProto) {
-            debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN =
-              source === 'session' && config.appCheckDebugToken
-                ? config.appCheckDebugToken.toLowerCase() === 'true'
-                  ? true
-                  : config.appCheckDebugToken
-                : true;
-          } else if (config.appCheckDebugToken) {
-            debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN =
-              config.appCheckDebugToken.toLowerCase() === 'true'
-                ? true
-                : config.appCheckDebugToken;
-          } else if (config.appCheckSiteKey) {
-            debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
-          }
-        } else {
+        if (isExtRuntime) {
+          const extDebugToken = resolveExtensionDebugToken(config);
+          console.info(
+            `[CloakBrief] Chrome Extension MV3 App Check Debug Token (CustomProvider): ${extDebugToken}`
+          );
+
+          // Ensure @firebase/app-check delegates directly to our CSP-safe CustomProvider
+          // (allowing live hot-swapping of debug tokens via Config modal without stale debugState)
           delete debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN;
-        }
 
-        if (config.appCheckSiteKey) {
-          const provider =
-            config.appCheckProvider === 'v3'
-              ? new ReCaptchaV3Provider(config.appCheckSiteKey)
-              : new ReCaptchaEnterpriseProvider(config.appCheckSiteKey);
+          const extensionProvider = new CustomProvider({
+            getToken: () => exchangeExtensionDebugToken(config, extDebugToken),
+          });
 
           activeAppCheck = initializeAppCheck(activeApp, {
-            provider,
+            provider: extensionProvider,
             isTokenAutoRefreshEnabled: true,
           });
+          debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN = extDebugToken;
           appCheckActive = Boolean(activeAppCheck);
+
+          // Probe token exchange once so unregistered debug tokens surface clear guidance immediately
+          try {
+            await getAppCheckToken(activeAppCheck, false);
+          } catch {
+            appCheckNotice = `Chrome Extension App Check debug token "${extDebugToken}" is not registered yet. Register it in Firebase Console → App Check → Apps → Manage debug tokens, or open Config and paste your registered UUID.`;
+          }
+        } else {
+          const allowDebugToken =
+            !isProdHosting && (import.meta.env.DEV || isLocalOrExtensionContext());
+
+          if (allowDebugToken) {
+            if (config.appCheckDebugToken) {
+              debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN =
+                config.appCheckDebugToken.toLowerCase() === 'true'
+                  ? true
+                  : config.appCheckDebugToken;
+            } else if (config.appCheckSiteKey) {
+              debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+            }
+          } else {
+            delete debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN;
+          }
+
+          if (config.appCheckSiteKey) {
+            const webProvider =
+              config.appCheckProvider === 'v3'
+                ? new ReCaptchaV3Provider(config.appCheckSiteKey)
+                : new ReCaptchaEnterpriseProvider(config.appCheckSiteKey);
+
+            activeAppCheck = initializeAppCheck(activeApp, {
+              provider: webProvider,
+              isTokenAutoRefreshEnabled: true,
+            });
+            appCheckActive = Boolean(activeAppCheck);
+          }
         }
       }
 
@@ -332,7 +454,7 @@ export async function initializeFirebaseServices(forceReinit = false): Promise<{
         remoteConfigLoaded,
         firestoreReady,
         source,
-        error: null,
+        error: appCheckNotice,
       };
     } catch (err: unknown) {
       activeAI = null;
