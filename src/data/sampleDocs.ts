@@ -77,4 +77,20 @@ IBAN: DE89370400440532013000
 Corporate Settlement Card Reference: 4532-1188-9922-4411
 Tax ID / EIN: EIN-94-3829104`,
   },
+  {
+    id: '04-production-incident-screenshot',
+    title: '04 · K8s Crash Alert Screenshot (PNG)',
+    url: '/sample-docs/04-production-incident-screenshot.png',
+    kind: 'image',
+    selected: true,
+    isSample: true,
+    badge: 'IMG · MULTIMODAL',
+    imageUrl: '/sample-docs/04-production-incident-screenshot.png',
+    content: `SEV-1 K8S ALERT — CrashLoopBackOff — Project Chimera Production Cluster (us-west-2)
+Vendor Control Plane: Vanguard Cloud Corp (47m API stall · SLA < 99.95%)
+On-Call Incident Lead: Elena Rostova (elena.rostova@chimera-labs.io)
+Internal Cluster IP: 10.42.88.19
+Exposed Runtime Key: sk-live-99482a8f77c1b2e3d4f5a6b7
+[03:19:04 UTC] FATAL Panic in telemetry-worker (pod 10.42.88.19): env.BILLING_API_KEY="sk-live-99482a8f77c1b2e3d4f5a6b7" leaked to stderr; escalated_to="Elena Rostova" project="Project Chimera" vendor="Vanguard Cloud Corp"`,
+  },
 ];

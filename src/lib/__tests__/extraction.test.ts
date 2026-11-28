@@ -50,24 +50,40 @@ describe('Document Extraction & Sanitization Integration', () => {
     });
 
     expect(audit.zeroPiiVerified).toBe(true);
-    expect(audit.tabTelemetry).toHaveLength(3);
+    expect(audit.tabTelemetry).toHaveLength(4);
 
-    // Cross-tab deduplication: Elena Rostova & Vanguard Cloud Corp & Project Chimera appear across multiple docs
+    // Cross-tab deduplication: Elena Rostova & Vanguard Cloud Corp appear across docs + screenshot
     const elenaPlaceholder = vault.getPlaceholderForValue('Elena Rostova', 'PERSON');
     const elenaEntry = elenaPlaceholder ? vault.getEntry(elenaPlaceholder) : undefined;
     expect(elenaEntry).toBeDefined();
-    expect(elenaEntry!.sourceTabIds.length).toBeGreaterThanOrEqual(2);
+    expect(elenaEntry!.sourceTabIds.length).toBeGreaterThanOrEqual(3);
 
     const vanguardPlaceholder = vault.getPlaceholderForValue('Vanguard Cloud Corp', 'ORG');
     const vanguardEntry = vanguardPlaceholder ? vault.getEntry(vanguardPlaceholder) : undefined;
     expect(vanguardEntry).toBeDefined();
-    expect(vanguardEntry!.sourceTabIds.length).toBe(3);
+    expect(vanguardEntry!.sourceTabIds.length).toBe(4);
 
-    // Zero raw secrets in outbound payload
+    // Zero raw secrets from docs OR multimodal incident screenshot in outbound payload
     expect(audit.exactCloudPayload).not.toContain('DE89370400440532013000');
     expect(audit.exactCloudPayload).not.toContain('sk_live_51NxChimera98aBcDeFgHiJkLmNoPqRsTuVwXyZ01');
+    expect(audit.exactCloudPayload).not.toContain('sk-live-99482a8f77c1b2e3d4f5a6b7');
+    expect(audit.exactCloudPayload).not.toContain('10.42.88.19');
     expect(audit.exactCloudPayload).not.toContain('AIzaSyD9876543210ChimeraTelemetryKey99');
     expect(audit.exactCloudPayload).not.toContain('$48.5M');
     expect(audit.exactCloudPayload).not.toContain('Vanguard Cloud Corp');
+  });
+
+  it('verifies bundled multimodal incident screenshot PNG asset exists on disk', () => {
+    const imgPath = resolve(
+      process.cwd(),
+      'public/sample-docs/04-production-incident-screenshot.png'
+    );
+    const bytes = readFileSync(imgPath);
+    // Valid PNG magic signature: 89 50 4E 47 0D 0A 1A 0A
+    expect(bytes.length).toBeGreaterThan(5_000);
+    expect(bytes[0]).toBe(0x89);
+    expect(bytes[1]).toBe(0x50);
+    expect(bytes[2]).toBe(0x4e);
+    expect(bytes[3]).toBe(0x47);
   });
 });

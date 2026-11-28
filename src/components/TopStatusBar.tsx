@@ -133,32 +133,32 @@ export function TopStatusBar({
 
           {/* Remote Config Privacy Mode Selector */}
           <div
-            className="flex items-center rounded-lg border border-slate-800 bg-slate-900/90 p-0.5 text-[10px]"
+            className="flex flex-wrap items-center rounded-lg border border-slate-800 bg-slate-900/90 p-0.5 text-[10px]"
             title="Remote Config InferenceMode Policy"
           >
             <button
               type="button"
               onClick={() => onPrivacyModeChange('strict')}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono font-medium transition ${
+              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 font-mono font-medium transition sm:px-2 ${
                 privacyMode === 'strict'
                   ? 'bg-emerald-500/20 text-emerald-300 shadow-inner'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Lock className="h-2.5 w-2.5" />
-              strict: ONLY_ON_DEVICE
+              <Lock className="h-2.5 w-2.5 shrink-0" />
+              <span>strict: ONLY_ON_DEVICE</span>
             </button>
             <button
               type="button"
               onClick={() => onPrivacyModeChange('balanced')}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono font-medium transition ${
+              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-1 font-mono font-medium transition sm:px-2 ${
                 privacyMode === 'balanced'
                   ? 'bg-cyan-500/20 text-cyan-300 shadow-inner'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <SlidersHorizontal className="h-2.5 w-2.5" />
-              balanced: PREFER_ON_DEVICE
+              <SlidersHorizontal className="h-2.5 w-2.5 shrink-0" />
+              <span>balanced: PREFER_ON_DEVICE</span>
             </button>
           </div>
 

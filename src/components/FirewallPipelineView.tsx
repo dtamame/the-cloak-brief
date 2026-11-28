@@ -165,22 +165,27 @@ export function FirewallPipelineView({
       </div>
 
       {/* Interactive Volatile Session Vault Drawer */}
-      <div className="rounded-lg border border-slate-800 bg-slate-950/80">
-        <div className="flex items-center justify-between px-2.5 py-2">
+      <div className="min-w-0 rounded-lg border border-slate-800 bg-slate-950/80">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2">
           <button
             type="button"
             onClick={() => setVaultOpen((prev) => !prev)}
-            className="flex items-center gap-1.5 text-xs font-semibold text-slate-200 hover:text-white"
+            className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-slate-200 hover:text-white"
           >
-            <KeyRound className="h-3.5 w-3.5 text-amber-400" />
-            <span>Volatile Session Vault (RAM-Only)</span>
+            <span className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+              {vaultEntries.length > 0 && (
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400/30" />
+              )}
+              <KeyRound className="relative h-3.5 w-3.5 text-amber-400" />
+            </span>
+            <span className="truncate">Volatile Session Vault (RAM-Only)</span>
             <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
               {vaultEntries.length}
             </span>
             {vaultOpen ? (
-              <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+              <ChevronUp className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             ) : (
-              <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             )}
           </button>
 
@@ -205,8 +210,8 @@ export function FirewallPipelineView({
                 Vault is empty. Run an audit to inspect intercepted entities.
               </p>
             ) : (
-              <div className="max-h-44 overflow-y-auto">
-                <table className="w-full text-left text-[11px]">
+              <div className="max-h-44 overflow-x-auto overflow-y-auto">
+                <table className="w-full min-w-[290px] text-left text-[11px]">
                   <thead className="sticky top-0 bg-slate-900/95 font-mono text-[10px] uppercase text-slate-400">
                     <tr>
                       <th className="px-2.5 py-1.5">Placeholder</th>

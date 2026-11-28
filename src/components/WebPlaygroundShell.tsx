@@ -6,6 +6,7 @@ import {
   Lock,
   PanelRight,
   FileText,
+  Image as ImageIcon,
   ShieldAlert,
   Loader2,
   Download,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { SidePanelApp } from './SidePanelApp';
 import { extractPdfTextLocally } from '../lib/pdfExtractor';
+import { fileToImageSourceData } from '../lib/imageExtractor';
 import type { DocumentSource } from '../lib/types';
 
 interface WebPlaygroundShellProps {
@@ -54,24 +56,42 @@ export function WebPlaygroundShell({
     setIsAddingCustom(false);
   };
 
-  const handleBrowserPdfUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+  const handleBrowserAssetUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setUploadingPdf(true);
     try {
-      const extracted = await extractPdfTextLocally(file);
-      const pdfTab: DocumentSource = {
-        id: `pdf-${Date.now()}`,
-        title: `${extracted.fileName} (${extracted.pageCount}p)`,
-        url: `local-pdf://${extracted.fileName}`,
-        kind: 'pdf',
-        content: extracted.text,
-        selected: true,
-        badge: 'LOCAL PDF',
-      };
-      onSourcesChange((prev) => [pdfTab, ...prev].slice(0, 10));
-      setActiveTabId(pdfTab.id);
-      setIsAddingCustom(false);
+      if (file.type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(file.name)) {
+        const img = await fileToImageSourceData(file);
+        const imgTab: DocumentSource = {
+          id: `img-${Date.now()}`,
+          title: `${file.name} (Screenshot)`,
+          url: `local-image://${file.name}`,
+          kind: 'image',
+          content: `Uploaded incident screenshot: ${file.name}.`,
+          selected: true,
+          badge: 'IMG · MULTIMODAL',
+          imageUrl: img.previewUrl,
+          imageData: { mimeType: img.mimeType, base64: img.base64 },
+        };
+        onSourcesChange((prev) => [imgTab, ...prev].slice(0, 10));
+        setActiveTabId(imgTab.id);
+        setIsAddingCustom(false);
+      } else {
+        const extracted = await extractPdfTextLocally(file);
+        const pdfTab: DocumentSource = {
+          id: `pdf-${Date.now()}`,
+          title: `${extracted.fileName} (${extracted.pageCount}p)`,
+          url: `local-pdf://${extracted.fileName}`,
+          kind: 'pdf',
+          content: extracted.text,
+          selected: true,
+          badge: 'LOCAL PDF',
+        };
+        onSourcesChange((prev) => [pdfTab, ...prev].slice(0, 10));
+        setActiveTabId(pdfTab.id);
+        setIsAddingCustom(false);
+      }
     } finally {
       setUploadingPdf(false);
       e.target.value = '';
@@ -111,6 +131,8 @@ export function WebPlaygroundShell({
                 >
                   {tab.kind === 'pdf' ? (
                     <FileText className="h-3 w-3 shrink-0 text-rose-400" />
+                  ) : tab.kind === 'image' ? (
+                    <ImageIcon className="h-3 w-3 shrink-0 text-amber-400" />
                   ) : (
                     <Globe className="h-3 w-3 shrink-0 text-cyan-400" />
                   )}
@@ -134,25 +156,25 @@ export function WebPlaygroundShell({
               <span>New Custom Tab</span>
             </button>
 
-            {/* Local PDF Upload Tab Trigger */}
+            {/* Local PDF / Screenshot Upload Tab Trigger */}
             <button
               type="button"
               onClick={() => pdfInputRef.current?.click()}
               className="flex shrink-0 items-center gap-1 rounded-t-lg px-2.5 py-1.5 text-[11px] font-medium text-slate-400 hover:bg-slate-900/50 hover:text-cyan-300"
-              title="Open a local PDF tab via pdf.js"
+              title="Open a local PDF or Incident Screenshot (.png/.jpg/.webp)"
             >
               {uploadingPdf ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400" />
               ) : (
                 <FileUp className="h-3.5 w-3.5" />
               )}
-              <span>PDF Tab</span>
+              <span>PDF / Img</span>
             </button>
             <input
               ref={pdfInputRef}
               type="file"
-              accept="application/pdf"
-              onChange={handleBrowserPdfUpload}
+              accept="application/pdf,image/png,image/jpeg,image/webp"
+              onChange={handleBrowserAssetUpload}
               className="hidden"
             />
           </div>
@@ -256,9 +278,26 @@ export function WebPlaygroundShell({
                 )}
               </div>
 
-              <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-slate-300">
-                {activeSource.content}
-              </pre>
+              {activeSource.kind === 'image' && activeSource.imageUrl ? (
+                <div className="space-y-3">
+                  <div className="overflow-hidden rounded-lg border border-slate-800 bg-slate-900/90">
+                    <img
+                      src={activeSource.imageUrl}
+                      alt={activeSource.title}
+                      className="h-auto w-full object-contain"
+                    />
+                  </div>
+                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                    <strong>Multimodal Firewall Input:</strong> Extracted via{' '}
+                    <code className="font-mono">firebase/ai</code> <code className="font-mono">inlineData</code>{' '}
+                    (on-device / hybrid vision), then redacted by Layer 1 + Layer 2 before Layer 3 Cloud Synthesis.
+                  </div>
+                </div>
+              ) : (
+                <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-slate-300">
+                  {activeSource.content}
+                </pre>
+              )}
             </article>
           ) : null}
         </div>

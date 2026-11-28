@@ -66,11 +66,16 @@ export interface DocumentSource {
   id: string;
   title: string;
   url: string;
-  kind: 'tab' | 'pdf' | 'custom';
+  kind: 'tab' | 'pdf' | 'image' | 'custom';
   content: string;
   selected: boolean;
   isSample?: boolean;
   badge?: string;
+  imageUrl?: string;
+  imageData?: {
+    mimeType: string;
+    base64: string;
+  };
 }
 
 export interface SanitizedSourceSnapshot {

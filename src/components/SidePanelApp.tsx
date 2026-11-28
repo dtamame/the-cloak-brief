@@ -23,6 +23,7 @@ import {
   subscribeComplianceReceipts,
 } from '../lib/complianceLedger';
 import { extractPdfTextLocally } from '../lib/pdfExtractor';
+import { fileToImageSourceData } from '../lib/imageExtractor';
 import { ingestSelectableTabs } from '../lib/tabExtractor';
 import { VaultAdapter } from '../lib/vault';
 import type {
@@ -164,24 +165,43 @@ export function SidePanelApp({
     );
   };
 
-  const handleUploadPdf = async (file: File) => {
+  const handleUploadFile = async (file: File) => {
     setIsParsingPdf(true);
     setStatusBanner(null);
     try {
-      const extracted = await extractPdfTextLocally(file);
-      const newDoc: DocumentSource = {
-        id: `pdf-${Date.now()}`,
-        title: `${extracted.fileName} (${extracted.pageCount}p)`,
-        url: `local-pdf://${extracted.fileName}`,
-        kind: 'pdf',
-        content: extracted.text,
-        selected: true,
-        badge: 'LOCAL PDF',
-      };
-      onSourcesChange((prev) => [newDoc, ...prev].slice(0, 10));
+      if (file.type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(file.name)) {
+        const img = await fileToImageSourceData(file);
+        const newImgDoc: DocumentSource = {
+          id: `img-${Date.now()}`,
+          title: `${file.name} (Incident Screenshot)`,
+          url: `local-image://${file.name}`,
+          kind: 'image',
+          content: `Uploaded incident screenshot: ${file.name}. Visible text will be extracted via firebase/ai multimodal inlineData and sanitized before cloud synthesis.`,
+          selected: true,
+          badge: 'IMG · MULTIMODAL',
+          imageUrl: img.previewUrl,
+          imageData: {
+            mimeType: img.mimeType,
+            base64: img.base64,
+          },
+        };
+        onSourcesChange((prev) => [newImgDoc, ...prev].slice(0, 10));
+      } else {
+        const extracted = await extractPdfTextLocally(file);
+        const newDoc: DocumentSource = {
+          id: `pdf-${Date.now()}`,
+          title: `${extracted.fileName} (${extracted.pageCount}p)`,
+          url: `local-pdf://${extracted.fileName}`,
+          kind: 'pdf',
+          content: extracted.text,
+          selected: true,
+          badge: 'LOCAL PDF',
+        };
+        onSourcesChange((prev) => [newDoc, ...prev].slice(0, 10));
+      }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'PDF extraction failed';
-      setStatusBanner(`PDF extraction error: ${msg}`);
+      const msg = err instanceof Error ? err.message : 'Asset extraction failed';
+      setStatusBanner(`Asset extraction error: ${msg}`);
     } finally {
       setIsParsingPdf(false);
     }
@@ -355,7 +375,7 @@ export function SidePanelApp({
   };
 
   return (
-    <div className="flex h-full flex-col bg-slate-950 text-slate-100">
+    <div className="flex h-full min-w-0 flex-col overflow-x-hidden bg-slate-950 text-slate-100">
       <TopStatusBar
         isExtension={isExtension}
         firebaseStatus={firebaseStatus}
@@ -371,7 +391,7 @@ export function SidePanelApp({
         onOpenConfigModal={() => setConfigModalOpen(true)}
       />
 
-      <main className="flex-1 space-y-3 overflow-y-auto p-3">
+      <main className="flex-1 min-w-0 space-y-3 overflow-y-auto overflow-x-hidden p-2.5 sm:p-3">
         {!firebaseStatus.initialized && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
             <span>
@@ -402,9 +422,9 @@ export function SidePanelApp({
           sources={sources}
           isExtension={isExtension}
           isRunning={isRunning}
-          isParsingPdf={isParsingPdf}
+          isParsingFile={isParsingPdf}
           onToggleSource={handleToggleSource}
-          onUploadPdf={handleUploadPdf}
+          onUploadFile={handleUploadFile}
           onRunAudit={handleRunAudit}
           onRunJudgeDemo={handleRunJudgeDemo}
           onRefreshChromeTabs={isExtension ? handleRefreshChromeTabs : undefined}

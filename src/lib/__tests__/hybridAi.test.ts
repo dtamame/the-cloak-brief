@@ -53,10 +53,12 @@ describe('Hybrid AI Privacy Pipeline', () => {
     });
 
     expect(audit.zeroPiiVerified).toBe(true);
-    expect(audit.tabTelemetry).toHaveLength(3);
+    expect(audit.tabTelemetry).toHaveLength(4);
     expect(audit.stages.layer3.route).toBe('OFFLINE_LOCAL');
     expect(audit.exactCloudPayload).not.toContain('Elena Rostova');
     expect(audit.exactCloudPayload).not.toContain('AIzaSyD9876543210ChimeraTelemetryKey99');
+    expect(audit.exactCloudPayload).not.toContain('sk-live-99482a8f77c1b2e3d4f5a6b7');
+    expect(audit.exactCloudPayload).not.toContain('10.42.88.19');
     expect(audit.exactCloudPayload).not.toContain('482-91-7734');
     expect(audit.sanitizedBrief).toContain('## Executive Summary');
     expect(audit.sanitizedBrief).toContain('## Risk Matrix');

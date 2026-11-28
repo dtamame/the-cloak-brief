@@ -12,6 +12,7 @@ import {
   SDK_DEFAULT_CLOUD_MODEL,
 } from './firebase';
 import { runLayer1Firewall } from './layer1Firewall';
+import { extractTextFromIncidentImage } from './imageExtractor';
 import { VaultAdapter } from './vault';
 import type {
   AuditResult,
@@ -926,8 +927,22 @@ export async function runHybridAuditPipeline(
   for (const doc of selectedSources) {
     const tabStart = performance.now();
 
+    // Multimodal Pre-Pass: Extract visible text from screenshots via firebase/ai inlineData
+    let sourceText = doc.content;
+    if (doc.kind === 'image') {
+      const vision = await extractTextFromIncidentImage({
+        imageData: doc.imageData,
+        imageUrl: doc.imageUrl,
+        fallbackText: doc.content,
+        privacyMode,
+        offlineSimulated,
+        cloudModelName: remoteConfig.cloud_synthesis_model || SDK_DEFAULT_CLOUD_MODEL,
+      });
+      sourceText = vision.extractedText;
+    }
+
     // Layer 1: Deterministic Sub-5ms Regex + Entropy Firewall
-    const l1 = runLayer1Firewall(doc.content, vault, doc.id);
+    const l1 = runLayer1Firewall(sourceText, vault, doc.id);
     totalL1Ms += l1.durationMs;
     totalL1Count += l1.redactedCount;
 
@@ -976,7 +991,7 @@ export async function runHybridAuditPipeline(
     sanitizedSources.push({
       id: doc.id,
       title: doc.title,
-      originalText: doc.content,
+      originalText: sourceText,
       sanitizedText: l2.sanitizedText,
     });
 
@@ -995,7 +1010,7 @@ export async function runHybridAuditPipeline(
       l2Count: l2.redactedCount,
       ttftMs: l2.ttftMs,
       totalLatencyMs: totalTabMs,
-      originalChars: doc.content.length,
+      originalChars: sourceText.length,
       entitiesRedacted,
       neutralizedTokenRatio: 100,
     });

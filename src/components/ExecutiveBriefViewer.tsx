@@ -290,8 +290,8 @@ export function ExecutiveBriefViewer({
         )}
       </div>
 
-      {/* Prominent Segmented Control */}
-      <div className="mt-2.5 grid grid-cols-3 gap-1 rounded-lg border border-slate-800 bg-slate-950 p-1">
+      {/* Prominent Segmented Control (stacks cleanly at 360px narrow Chrome SidePanel) */}
+      <div className="mt-2.5 grid grid-cols-1 gap-1 rounded-lg border border-slate-800 bg-slate-950 p-1 sm:grid-cols-3">
         <button
           type="button"
           onClick={() => setViewMode('rehydrated')}
@@ -402,6 +402,12 @@ export function ExecutiveBriefViewer({
               highlightedPlaceholder={highlightedPlaceholder}
               onSelectEntity={onSelectEntity}
             />
+            {streamingSanitizedBrief && !audit && (
+              <div className="mt-2 inline-flex items-center gap-1.5 font-mono text-[11px] text-cyan-300">
+                <span className="inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-cyan-400" />
+                <span>Streaming live tokens…</span>
+              </div>
+            )}
           </div>
         ) : viewMode === 'payload' && audit ? (
           <div>

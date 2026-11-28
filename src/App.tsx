@@ -6,11 +6,14 @@ import { ingestSelectableTabs, isChromeExtensionContext } from './lib/tabExtract
 import type { DocumentSource } from './lib/types';
 
 export function App() {
-  const isExtension = isChromeExtensionContext();
+  const forceSidePanel =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('view') === 'sidepanel';
+  const isExtension = isChromeExtensionContext() || forceSidePanel;
   const [sources, setSources] = useState<DocumentSource[]>(PROJECT_CHIMERA_SAMPLES);
 
   useEffect(() => {
-    if (!isExtension) return;
+    if (!isChromeExtensionContext()) return;
     let active = true;
     void ingestSelectableTabs(PROJECT_CHIMERA_SAMPLES, 10).then((tabs) => {
       if (active && tabs.length > 0) {
@@ -20,7 +23,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [isExtension]);
+  }, []);
 
   if (isExtension) {
     return (
