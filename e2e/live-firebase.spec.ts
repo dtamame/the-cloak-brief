@@ -79,6 +79,37 @@ test.describe('CloakBrief Live Firebase E2E Verification', () => {
     expect(payloadText).not.toContain('Elena Rostova');
     expect(payloadText).not.toContain('Vanguard Cloud Corp');
 
+    // 8. Verify Source Sanitization Diff tab renders Original vs Double-Sanitized side-by-side
+    await page.getByRole('button', { name: /Source Sanitization Diff/i }).click();
+    await expect(page.getByText('Original Local Text (Never Leaves Browser)')).toBeVisible();
+    await expect(page.getByText('Double-Sanitized Text (Safe for Cloud)')).toBeVisible();
+
+    // 9. Verify Bidirectional Protected Follow-Up Q&A cloaks prompt locally and streams live answer
+    const suggestedPromptBtn = page.getByRole('button', {
+      name: /What financial exposure does Elena Rostova flag if Vanguard Cloud Corp misses/i,
+    });
+    await suggestedPromptBtn.click();
+
+    await expect(page.getByText('Cloaked to Cloud:')).toBeVisible({ timeout: 20_000 });
+    const cloakedBadge = page
+      .locator('div', { hasText: 'Cloaked to Cloud:' })
+      .filter({ has: page.locator('span', { hasText: 'Cloaked to Cloud:' }) })
+      .last();
+    await expect(cloakedBadge).not.toContainText('Elena Rostova');
+    await expect(cloakedBadge).not.toContainText('Vanguard Cloud Corp');
+    await expect(cloakedBadge).toContainText(/\[[A-Z_]+_\d+\]/);
+
+    // Wait for follow-up streaming to complete
+    await expect(page.getByText(/· streaming…/)).toHaveCount(0, { timeout: 40_000 });
+
+    // 10. Verify 1-Click Chrome MV3 Extension (.zip) popover and asset availability
+    await page.getByRole('button', { name: /Install Chrome MV3 Extension \(\.zip\)/i }).click();
+    await expect(
+      page.getByRole('link', { name: /Download cloak-brief-mv3-extension\.zip/i })
+    ).toBeVisible();
+    const zipResponse = await page.request.get('/cloak-brief-mv3-extension.zip');
+    expect(zipResponse.status()).toBe(200);
+
     // Ensure no severe console errors broke execution
     expect(consoleErrors.filter((e) => e.includes('403') || e.includes('404'))).toEqual([]);
   });
