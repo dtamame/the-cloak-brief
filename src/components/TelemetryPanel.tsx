@@ -1,9 +1,15 @@
-import { Activity, Cpu, Cloud, Shield, Sliders, WifiOff } from 'lucide-react';
-import type { AuditResult, InferenceRoute, RemoteConfigValues } from '../lib/types';
+import { Activity, Cpu, Cloud, Shield, Sliders, WifiOff, ShieldCheck } from 'lucide-react';
+import type {
+  AuditResult,
+  FirebaseStatus,
+  InferenceRoute,
+  RemoteConfigValues,
+} from '../lib/types';
 
 interface TelemetryPanelProps {
   audit: AuditResult | null;
   remoteConfig: RemoteConfigValues;
+  firebaseStatus: FirebaseStatus;
 }
 
 function RoutePill({ route }: { route: InferenceRoute }) {
@@ -39,7 +45,11 @@ function RoutePill({ route }: { route: InferenceRoute }) {
   );
 }
 
-export function TelemetryPanel({ audit, remoteConfig }: TelemetryPanelProps) {
+export function TelemetryPanel({
+  audit,
+  remoteConfig,
+  firebaseStatus,
+}: TelemetryPanelProps) {
   const avgTtft =
     audit && audit.tabTelemetry.length > 0
       ? Math.round(
@@ -113,9 +123,9 @@ export function TelemetryPanel({ audit, remoteConfig }: TelemetryPanelProps) {
         </div>
       )}
 
-      {/* Active Remote Config Values */}
-      <div className="rounded-lg border border-slate-800/80 bg-slate-950/80 px-2.5 py-2">
-        <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+      {/* Active Remote Config Values & Firebase Diagnostics */}
+      <div className="space-y-2 rounded-lg border border-slate-800/80 bg-slate-950/80 px-2.5 py-2">
+        <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
           <Sliders className="h-3 w-3 text-indigo-400" />
           Active Remote Config Parameters
         </div>
@@ -130,6 +140,41 @@ export function TelemetryPanel({ audit, remoteConfig }: TelemetryPanelProps) {
             cloud_synthesis_model=
             <span className="text-indigo-300">{remoteConfig.cloud_synthesis_model}</span>
           </span>
+        </div>
+
+        <div className="border-t border-slate-800/70 pt-1.5">
+          <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            <ShieldCheck className="h-3 w-3 text-emerald-400" />
+            Firebase Security &amp; SDK Diagnostics
+          </div>
+          <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
+            <span className="rounded bg-slate-900 px-1.5 py-0.5 text-slate-300">
+              Auth:{' '}
+              <span className={firebaseStatus.authUid ? 'text-emerald-300' : 'text-slate-400'}>
+                {firebaseStatus.authUid
+                  ? `Anon (${firebaseStatus.authUid.slice(0, 8)}…)`
+                  : 'Local Demo'}
+              </span>
+            </span>
+            <span className="rounded bg-slate-900 px-1.5 py-0.5 text-slate-300">
+              App Check:{' '}
+              <span
+                className={firebaseStatus.appCheckActive ? 'text-emerald-300' : 'text-amber-300'}
+              >
+                {firebaseStatus.appCheckActive ? 'Enforced' : 'Debug / Standby'}
+              </span>
+            </span>
+            <span className="rounded bg-slate-900 px-1.5 py-0.5 text-slate-300">
+              Remote Config:{' '}
+              <span
+                className={
+                  firebaseStatus.remoteConfigLoaded ? 'text-cyan-300' : 'text-slate-400'
+                }
+              >
+                {firebaseStatus.remoteConfigLoaded ? 'Synced' : 'Local Defaults'}
+              </span>
+            </span>
+          </div>
         </div>
       </div>
     </section>

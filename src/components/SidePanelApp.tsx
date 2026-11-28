@@ -222,6 +222,7 @@ export function SidePanelApp({
         <TelemetryPanel
           audit={audit}
           remoteConfig={{ ...remoteConfig, privacy_mode: privacyMode }}
+          firebaseStatus={firebaseStatus}
         />
       </main>
 
