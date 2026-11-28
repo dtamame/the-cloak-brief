@@ -1,4 +1,4 @@
-import { Activity, Cpu, Cloud, Shield, Sliders } from 'lucide-react';
+import { Activity, Cpu, Cloud, Shield, Sliders, WifiOff } from 'lucide-react';
 import type { AuditResult, InferenceRoute, RemoteConfigValues } from '../lib/types';
 
 interface TelemetryPanelProps {
@@ -20,6 +20,14 @@ function RoutePill({ route }: { route: InferenceRoute }) {
       <span className="inline-flex items-center gap-1 rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-indigo-300">
         <Cloud className="h-2.5 w-2.5" />
         CLOUD_GEMINI
+      </span>
+    );
+  }
+  if (route === 'OFFLINE_LOCAL') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-300">
+        <WifiOff className="h-2.5 w-2.5" />
+        OFFLINE_LOCAL
       </span>
     );
   }

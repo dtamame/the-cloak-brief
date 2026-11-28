@@ -10,10 +10,10 @@ import {
   getFirebaseStatus,
   initializeFirebaseServices,
 } from '../lib/firebase';
-import { runHybridAuditPipeline } from '../lib/hybridPipeline';
+import { runHybridAuditPipeline } from '../lib/hybridAi';
 import { extractPdfTextLocally } from '../lib/pdfExtractor';
 import { ingestChromeTabs } from '../lib/tabIngestion';
-import { VolatileVault } from '../lib/vault';
+import { VaultAdapter } from '../lib/vault';
 import type {
   AuditResult,
   DocumentSource,
@@ -53,7 +53,7 @@ export function SidePanelApp({
   sources,
   onSourcesChange,
 }: SidePanelAppProps) {
-  const vaultRef = useRef<VolatileVault>(new VolatileVault());
+  const vaultRef = useRef<VaultAdapter>(new VaultAdapter());
 
   const [firebaseStatus, setFirebaseStatus] = useState<FirebaseStatus>(getFirebaseStatus());
   const [remoteConfig, setRemoteConfig] = useState<RemoteConfigValues>(DEFAULT_REMOTE_CONFIG);
@@ -157,7 +157,7 @@ export function SidePanelApp({
   };
 
   const handlePurgeVault = () => {
-    vaultRef.current.purge();
+    vaultRef.current.clearVault();
     setVaultEntries([]);
     setVaultPurged(true);
   };

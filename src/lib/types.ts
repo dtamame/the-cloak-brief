@@ -2,19 +2,24 @@ export type PrivacyMode = 'strict' | 'balanced';
 
 export type EntityCategory =
   | 'PERSON'
+  | 'ORG'
+  | 'CODENAME'
   | 'API_KEY'
+  | 'JWT'
   | 'EMAIL'
   | 'METRIC'
   | 'SECRET'
   | 'IP'
   | 'PHONE'
-  | 'SSN'
-  | 'ORG'
-  | 'ACCOUNT';
+  | 'FIN_ID';
 
 export type RedactionLayer = 'L1_REGEX' | 'L2_NANO';
 
-export type InferenceRoute = 'LOCAL_NANO' | 'CLOUD_GEMINI' | 'DETERMINISTIC_L1';
+export type InferenceRoute =
+  | 'LOCAL_NANO'
+  | 'CLOUD_GEMINI'
+  | 'OFFLINE_LOCAL'
+  | 'DETERMINISTIC_L1';
 
 export interface VaultEntry {
   placeholder: string;
@@ -23,6 +28,20 @@ export interface VaultEntry {
   layer: RedactionLayer;
   occurrences: number;
   sourceTabIds: string[];
+}
+
+export interface RehydratedTokenMeta {
+  placeholder: string;
+  originalValue: string;
+  category: EntityCategory;
+  layer: RedactionLayer;
+  startIndex: number;
+  endIndex: number;
+}
+
+export interface RehydrationResult {
+  rehydratedMarkdown: string;
+  tokens: RehydratedTokenMeta[];
 }
 
 export interface DocumentSource {
@@ -47,6 +66,7 @@ export interface TabTelemetry {
   ttftMs: number;
   totalLatencyMs: number;
   originalChars: number;
+  entitiesRedacted: number;
   neutralizedTokenRatio: number;
 }
 
@@ -78,6 +98,7 @@ export interface AuditResult {
   sanitizedBrief: string;
   exactCloudPayload: string;
   rehydratedBrief: string;
+  rehydrationTokens: RehydratedTokenMeta[];
   vaultSnapshot: VaultEntry[];
   tabTelemetry: TabTelemetry[];
   stages: PipelineStageMetrics;
