@@ -52,12 +52,13 @@ describe('Layer 1 Deterministic Firewall', () => {
 
     const forbidden = [
       'sk_live_51NxChimera98aBcDeFgHiJkLmNoPqRsTuVwXyZ01',
-      'AKIAIOSFODNN7CHIMERA9',
+      'AIzaSyD9876543210ChimeraTelemetryKey99',
       'ghp_ChimeraDeployToken9876543210abcdef1234',
       'elena.rostova@chimera-labs.io',
       '482-91-7734',
       '10.42.18.204',
-      '$48.6M',
+      '$48.5M',
+      'DE89370400440532013000',
       'ACCT-9948201184',
     ];
 

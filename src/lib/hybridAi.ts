@@ -121,25 +121,25 @@ export function runHeuristicSemanticNER(text: string): SemanticEntityMatch[] {
     if (m[0]) add(m[0], 'CODENAME');
   }
 
-  // Executive/person names near roles or conjunctions
-  const roleContextPattern =
-    /(?:Prepared by|Incident Commander|External Counsel|signed by|Contact|Director|Officer|Engineer|Counsel|Esq\.|&)\s*:?\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})/g;
-  for (const m of text.matchAll(roleContextPattern)) {
-    if (m[1]) add(m[1], 'PERSON');
-  }
-
-  // Capitalized person names followed by title parentheses or ", Esq."
-  const titledPersonPattern =
-    /\b([A-Z][a-z]+\s+[A-Z][a-z]+)\s*(?:\((?:Chief|VP|Principal|Director|Esq|CEO|CFO|CTO)|,\s*Esq\.)/g;
-  for (const m of text.matchAll(titledPersonPattern)) {
-    if (m[1]) add(m[1], 'PERSON');
-  }
-
-  // Client / corporate organizations
+  // Client / corporate organizations (run before person roles so "& Vanguard Cloud Corp" is ORG, not PERSON)
   const orgPattern =
-    /\b([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+){0,3}\s+(?:Inc\.|LLC|Corp\.|Aerospace Defense Systems|Aerospace|BioSystems|Telemetry Inc\.|Red Team|Labs))\b/g;
+    /\b(?!(?:Regarding|Vendor|Customer|Beneficiary|Following|Under|Section|Affected|Between|With|For)\b)([A-Z][a-zA-Z]+(?:\s+(?!(?:Regarding|Vendor|Customer|Beneficiary|Following|Under|Section|Affected)\b)[A-Z][a-zA-Z]+){0,2}\s+(?:Inc\.?|LLC|Corp\.?|Aerospace Defense Systems|Aerospace|BioSystems|Telemetry Inc\.?|Red Team|Labs))\b/g;
   for (const m of text.matchAll(orgPattern)) {
     if (m[1]) add(m[1], 'ORG');
+  }
+
+  // Executive/person names near roles or conjunctions
+  const roleContextPattern =
+    /(?:Prepared by|Incident Commander|External Counsel|Vendor Legal Contact|Customer Executive Sponsor|From|To|signed by|Contact|Director|Officer|Engineer|Counsel|Esq\.|&)\s*:?\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})/g;
+  for (const m of text.matchAll(roleContextPattern)) {
+    if (m[1] && !/\b(?:Inc\.?|LLC|Corp\.?|Labs)\b/.test(m[1])) add(m[1], 'PERSON');
+  }
+
+  // Capitalized person names followed by title parentheses, email placeholder, or ", Esq."
+  const titledPersonPattern =
+    /\b([A-Z][a-z]+\s+[A-Z][a-z]+)\s*(?:\((?:Chief|VP|Principal|Director|Esq|CEO|CFO|CTO|\[EMAIL_)|,\s*Esq\.)/g;
+  for (const m of text.matchAll(titledPersonPattern)) {
+    if (m[1]) add(m[1], 'PERSON');
   }
 
   // Contextual confidential percentages & seat counts

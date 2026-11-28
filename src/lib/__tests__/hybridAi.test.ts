@@ -54,7 +54,7 @@ describe('Hybrid AI Privacy Pipeline', () => {
     expect(audit.tabTelemetry).toHaveLength(3);
     expect(audit.stages.layer3.route).toBe('OFFLINE_LOCAL');
     expect(audit.exactCloudPayload).not.toContain('Elena Rostova');
-    expect(audit.exactCloudPayload).not.toContain('AKIAIOSFODNN7CHIMERA9');
+    expect(audit.exactCloudPayload).not.toContain('AIzaSyD9876543210ChimeraTelemetryKey99');
     expect(audit.exactCloudPayload).not.toContain('482-91-7734');
     expect(audit.sanitizedBrief).toContain('## Executive Summary');
     expect(audit.sanitizedBrief).toContain('## Risk Matrix');

@@ -12,7 +12,7 @@ import {
 } from '../lib/firebase';
 import { runHybridAuditPipeline } from '../lib/hybridAi';
 import { extractPdfTextLocally } from '../lib/pdfExtractor';
-import { ingestChromeTabs } from '../lib/tabIngestion';
+import { ingestSelectableTabs } from '../lib/tabExtractor';
 import { VaultAdapter } from '../lib/vault';
 import type {
   AuditResult,
@@ -110,7 +110,7 @@ export function SidePanelApp({
   };
 
   const handleRefreshChromeTabs = async () => {
-    const tabs = await ingestChromeTabs(10);
+    const tabs = await ingestSelectableTabs(sources, 10);
     if (tabs.length > 0) {
       onSourcesChange(() => tabs);
     }

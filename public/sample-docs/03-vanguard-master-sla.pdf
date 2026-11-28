@@ -1,0 +1,72 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Length 1524 >>
+stream
+BT
+/F1 10 Tf
+50 750 Td
+14 TL
+(VANGUARD CLOUD CORP  MASTER SERVICES AGREEMENT & SLA ADDENDUM \(v4.2\)) Tj
+T*
+(Customer: Chimera Labs Inc. \(Project Chimera Production Environment\)) Tj
+T*
+(Vendor Legal Contact: Priya Nair, Esq. \(priya.nair@vanguardcloud.io | +1-650-774-8820\)) Tj
+T*
+(Customer Executive Sponsor: Elena Rostova \(elena.rostova@chimera-labs.io\)) Tj
+T*
+() Tj
+T*
+(SECTION 4  UPTIME SERVICE LEVEL AGREEMENT \(SLA\)) Tj
+T*
+(4.1 Monthly Uptime Guarantee: Vanguard Cloud Corp guarantees a Monthly Uptime Percentage of at least 99.95% across all managed Kubernetes clusters in us-west-2.) Tj
+T*
+(4.2 Downtime Threshold: Any unplanned control-plane outage exceeding 21.6 minutes in a calendar month constitutes a material SLA breach.) Tj
+T*
+() Tj
+T*
+(SECTION 5  FINANCIAL PENALTY & SERVICE CREDIT CLAUSES) Tj
+T*
+(5.1 Breach Credits: If Monthly Uptime falls below 99.95%, Vanguard Cloud Corp shall issue an automatic credit equal to 25% of monthly spend \($385,000\) plus direct incident remediation reimbursement capped at $1,250,000.) Tj
+T*
+(5.2 Zero-Data-Retention Mandate: No raw customer credentials, PII, or financial wire details may be transmitted unredacted to external cloud LLM endpoints. Breach triggers a $2.5M contractual penalty.) Tj
+T*
+() Tj
+T*
+(SECTION 6  SETTLEMENT WIRE DETAILS) Tj
+T*
+(Beneficiary: Vanguard Cloud Corp Escrow Settlement) Tj
+T*
+(IBAN: DE89370400440532013000) Tj
+T*
+(Corporate Settlement Card Reference: 4532-1188-9922-4411) Tj
+T*
+(Tax ID / EIN: EIN-94-3829104) Tj
+T*
+ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000311 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1886
+%%EOF

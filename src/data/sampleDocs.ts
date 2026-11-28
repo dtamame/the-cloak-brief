@@ -2,77 +2,79 @@ import type { DocumentSource } from '../lib/types';
 
 export const PROJECT_CHIMERA_SAMPLES: DocumentSource[] = [
   {
-    id: 'chimera-board-brief',
-    title: 'Project Chimera — Q3 Board Financial Brief',
-    url: 'https://intranet.chimera-labs.internal/board/q3-brief',
+    id: '01-devops-incident-report',
+    title: '01 · DevOps Incident Report (INC-2026-091)',
+    url: 'https://secops.chimera-labs.internal/incidents/01-devops-incident-report.md',
     kind: 'tab',
     selected: true,
     isSample: true,
-    badge: 'CONFIDENTIAL · BOARD',
-    content: `# Project Chimera — Q3 Board Financial Brief
-Classification: Strictly Confidential — Board of Directors Only
-Prepared by: Elena Rostova (Chief Financial Officer) & Marcus Vance (VP Corporate Development)
-Contact: elena.rostova@chimera-labs.io | marcus.vance@chimera-labs.io | +1-415-890-4421
+    badge: 'SECOPS · SEV-1',
+    content: `# Production Incident Report — INC-2026-091 (Project Chimera)
+Severity: SEV-1 (Production Outage)
+Incident Commander: Devon Brooks (devon.brooks@chimera-labs.io | +1-206-555-0194)
+Vendor Affected: Vanguard Cloud Corp (Region: us-west-2-k8s)
+Cluster CIDRs: 10.42.18.204 (ingress-gw), 10.42.19.0/24 (worker-pool), 2001:db8:85a3::8a2e:370:7334
 
-## Executive Financial Snapshot
-- Q3 Annual Recurring Revenue (ARR) reached $48.6M (+34% YoY), exceeding the $45.0M board plan.
-- Enterprise net dollar retention improved to 128%, led by Northstar Aerospace and Helios BioSystems.
-- Cash runway stands at $31.4M held in treasury account ACCT-9948201184 (routing ROUTING-021000021).
+## Timeline & Error Trace
+- 03:14 UTC: Vanguard Cloud Corp managed Kubernetes control plane experienced a 47-minute API server stall (dropping monthly uptime below 99.95%).
+- 03:19 UTC: Automated failover worker crashed during Project Chimera telemetry flush, dumping staging secrets into stderr:
+  - Stripe Production Billing Key: sk_live_51NxChimera98aBcDeFgHiJkLmNoPqRsTuVwXyZ01
+  - Google Cloud Telemetry Key: AIzaSyD9876543210ChimeraTelemetryKey99
+  - GitHub Release Token: ghp_ChimeraDeployToken9876543210abcdef1234
+  - Service Auth Header: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJjaGltZXJhX3N2YyIsInJvbGUiOiJhZG1pbiJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c
+  - Postgres Telemetry URI: postgresql://chimera_svc:Sup3rS3cr3tPass99@10.42.18.204:5432/telemetry_prod
 
-## Acquisition & Strategic Milestones
-- Term sheet drafted to acquire Kestrel Telemetry Inc. for $14.8M in cash plus $3.2M earnout.
-- Billing infrastructure migration uses production Stripe key sk_live_51NxChimera98aBcDeFgHiJkLmNoPqRsTuVwXyZ01.
-- Board vote scheduled for October 18; public announcement embargoed until November 4.
-
-## Key Risks
-- Delayed SOC 2 Type II recertification could defer $6.5M in Q4 enterprise renewals.
-- Cloud inference costs grew to $1.9M/quarter; hybrid on-device offloading is projected to cut GPU spend by 41%.`,
+## Containment & Root Cause
+1. Devon Brooks and Priya Nair notified Vanguard Cloud Corp escalation desk (soc@vanguardcloud.io).
+2. All exposed keys rotated within 19 minutes; zero unauthorized customer data exfiltration confirmed.
+3. Direct engineering remediation cost estimated at $420,000, triggering an SLA credit review with Vanguard Cloud Corp.`,
   },
   {
-    id: 'chimera-sec-postmortem',
-    title: 'Chimera Cloud Security & Incident Postmortem',
-    url: 'https://secops.chimera-labs.internal/incidents/inc-2026-091',
+    id: '02-ma-executive-email-thread',
+    title: '02 · M&A Executive Board Email Thread',
+    url: 'https://mail.chimera-labs.internal/board/02-ma-executive-email-thread.html',
     kind: 'tab',
     selected: true,
     isSample: true,
-    badge: 'SECOPS · P1',
-    content: `# Security Incident Postmortem: INC-2026-091
-Incident Commander: Devon Brooks (Principal Security Engineer)
-Escalation Contact: devon.brooks@chimera-labs.io | +1-206-555-0194
-Affected Cluster: prod-us-west-2 (gateway 10.42.18.204, bastion 192.168.140.19)
+    badge: 'BOARD · M&A',
+    content: `# Re: Project Chimera — Acquisition Valuation & Vanguard Cloud Corp Outage Risk
+From: Elena Rostova (Chief Financial Officer) <elena.rostova@chimera-labs.io>
+To: Marcus Vance (VP Corporate Development) <marcus.vance@chimera-labs.io>
+Phone: +1-415-890-4421 | Classification: STRICTLY CONFIDENTIAL — BOARD M&A
 
-## Root Cause Summary
-On September 29 at 03:14 UTC, an automated CI runner exposed a staging configuration artifact containing:
-- AWS IAM Access Key: AKIAIOSFODNN7CHIMERA9
-- GitHub Automation PAT: ghp_ChimeraDeployToken9876543210abcdef1234
-- Service Database URI: postgresql://chimera_svc:Sup3rS3cr3tPass99@10.42.18.204:5432/telemetry_prod
-- Unsigned Session JWT: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJjaGltZXJhX2FkbWluIiwicm9sZSI6InJvb3QifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c
+## 1. Acquisition Valuation & ARR Churn Impact
+Marcus — our final board offer for the Project Chimera acquisition target stands at $48.5M ($41.0M cash at close plus $7.5M performance earnout). Treasury liquidity is confirmed in account ACCT-9948201184.
+However, Q3 gross ARR churn ticked up to 6.4% (+1.8% QoQ) following last week's Vanguard Cloud Corp production outage. Two enterprise accounts threatened to pause $6.2M in annual renewals unless we enforce zero-PII local AI auditing before board close.
 
-## Containment & Remediation
-1. All exposed credentials were rotated within 19 minutes; zero unauthorized production data exfiltration confirmed.
-2. Enforced hardware-backed App Check and zero-PII local redaction before any LLM telemetry summarization.
-3. Estimated remediation cost: $420,000 including external penetration testing by Obsidian Red Team.`,
+## 2. Due-Diligence Concerns Regarding Vanguard Cloud Corp
+Devon Brooks confirmed the 47-minute Vanguard Cloud Corp outage breached the 99.95% uptime SLA. Please have Priya Nair cross-check the Vanguard Master Services Agreement penalty clause before Thursday's valuation committee vote.
+Signatory Tax Reference for M&A escrow filing: 482-91-7734.`,
   },
   {
-    id: 'chimera-legal-addendum',
-    title: 'Chimera Legal & Customer Contract Addendum',
-    url: 'https://legal.chimera-labs.internal/contracts/northstar-msa-v4',
-    kind: 'tab',
+    id: '03-vanguard-master-sla',
+    title: '03 · Vanguard Cloud Corp Master SLA (PDF)',
+    url: '/sample-docs/03-vanguard-master-sla.pdf',
+    kind: 'pdf',
     selected: true,
     isSample: true,
-    badge: 'LEGAL · NDA',
-    content: `# Master Services Agreement — Enterprise Addendum (v4.2)
-Customer: Northstar Aerospace Defense Systems
-External Counsel: Priya Nair, Esq. (priya.nair@northstar-legal.com | +1-650-774-8820)
-Authorized Signatory Tax Reference: 482-91-7734
+    badge: 'LEGAL · SLA PDF',
+    content: `VANGUARD CLOUD CORP — MASTER SERVICES AGREEMENT & SLA ADDENDUM (v4.2)
+Customer: Chimera Labs Inc. (Project Chimera Production Environment)
+Vendor Legal Contact: Priya Nair, Esq. (priya.nair@vanguardcloud.io | +1-650-774-8820)
+Customer Executive Sponsor: Elena Rostova (elena.rostova@chimera-labs.io)
 
-## Zero-Data-Retention & AI Processing Clause
-- Under Section 14.3, no raw customer PII, financial identifiers, or source credentials may be transmitted to third-party cloud LLM endpoints.
-- Any AI-assisted executive summarization MUST sanitize sensitive entities locally on-device prior to cloud reasoning.
-- Breach of Section 14.3 triggers an immediate SLA penalty of $2.5M per incident and contract termination rights.
+SECTION 4 — UPTIME SERVICE LEVEL AGREEMENT (SLA)
+4.1 Monthly Uptime Guarantee: Vanguard Cloud Corp guarantees a Monthly Uptime Percentage of at least 99.95% across all managed Kubernetes clusters in us-west-2.
+4.2 Downtime Threshold: Any unplanned control-plane outage exceeding 21.6 minutes in a calendar month constitutes a material SLA breach.
 
-## Commercial Commitments
-- Annual contract value: $8.4M across 4,200 seats, renewing December 15.
-- Mandatory quarterly privacy audit deliverable signed by Elena Rostova and Devon Brooks.`,
+SECTION 5 — FINANCIAL PENALTY & SERVICE CREDIT CLAUSES
+5.1 Breach Credits: If Monthly Uptime falls below 99.95%, Vanguard Cloud Corp shall issue an automatic credit equal to 25% of monthly spend ($385,000) plus direct incident remediation reimbursement capped at $1,250,000.
+5.2 Zero-Data-Retention Mandate: No raw customer credentials, PII, or financial wire details may be transmitted unredacted to external cloud LLM endpoints. Breach triggers a $2.5M contractual penalty.
+
+SECTION 6 — SETTLEMENT WIRE DETAILS
+Beneficiary: Vanguard Cloud Corp Escrow Settlement
+IBAN: DE89370400440532013000
+Corporate Settlement Card Reference: 4532-1188-9922-4411
+Tax ID / EIN: EIN-94-3829104`,
   },
 ];
