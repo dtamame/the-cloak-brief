@@ -13,6 +13,7 @@ import {
   getNumber,
   type RemoteConfig,
 } from 'firebase/remote-config';
+import { getFirestore, type Firestore } from 'firebase/firestore';
 import { getAI, GoogleAIBackend, type AI } from 'firebase/ai';
 import type { FirebaseRuntimeConfig, FirebaseStatus, PrivacyMode, RemoteConfigValues } from './types';
 
@@ -50,6 +51,7 @@ let activeApp: FirebaseApp | null = null;
 let activeAuth: Auth | null = null;
 let activeAppCheck: AppCheck | null = null;
 let activeRemoteConfig: RemoteConfig | null = null;
+let activeFirestore: Firestore | null = null;
 let activeAI: AI | null = null;
 let cachedRemoteValues: RemoteConfigValues = { ...DEFAULT_REMOTE_CONFIG };
 let inFlightInit: Promise<{ status: FirebaseStatus; remoteConfig: RemoteConfigValues }> | null = null;
@@ -61,6 +63,7 @@ let currentStatus: FirebaseStatus = {
   authUid: null,
   appCheckActive: false,
   remoteConfigLoaded: false,
+  firestoreReady: false,
   source: 'none',
   error: null,
 };
@@ -156,6 +159,10 @@ export function getFirebaseAI(): AI | null {
   return activeAI;
 }
 
+export function getFirebaseFirestore(): Firestore | null {
+  return activeFirestore;
+}
+
 export function getRemoteConfigValues(): RemoteConfigValues {
   return { ...cachedRemoteValues };
 }
@@ -195,12 +202,14 @@ export async function initializeFirebaseServices(forceReinit = false): Promise<{
 
   const task = (async () => {
     if (!config) {
+      activeFirestore = null;
       currentStatus = {
         configured: false,
         initialized: false,
         authUid: null,
         appCheckActive: false,
         remoteConfigLoaded: false,
+        firestoreReady: false,
         source: 'none',
         error: null,
       };
@@ -267,8 +276,15 @@ export async function initializeFirebaseServices(forceReinit = false): Promise<{
         }
       }
 
-      // 2. Firebase AI Logic (official GoogleAIBackend — initialized after App Check)
+      // 2. Firebase AI Logic & Cloud Firestore (initialized after App Check)
       activeAI = getAI(activeApp, { backend: new GoogleAIBackend() });
+      let firestoreReady = false;
+      try {
+        activeFirestore = getFirestore(activeApp);
+        firestoreReady = Boolean(activeFirestore);
+      } catch {
+        activeFirestore = null;
+      }
 
       // 3. Anonymous Authentication
       let authUid: string | null = null;
@@ -314,11 +330,13 @@ export async function initializeFirebaseServices(forceReinit = false): Promise<{
         authUid,
         appCheckActive,
         remoteConfigLoaded,
+        firestoreReady,
         source,
         error: null,
       };
     } catch (err: unknown) {
       activeAI = null;
+      activeFirestore = null;
       const message = err instanceof Error ? err.message : 'Firebase initialization failed';
       currentStatus = {
         configured: true,
@@ -326,6 +344,7 @@ export async function initializeFirebaseServices(forceReinit = false): Promise<{
         authUid: null,
         appCheckActive: false,
         remoteConfigLoaded: false,
+        firestoreReady: false,
         source,
         error: message,
       };

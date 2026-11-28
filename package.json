@@ -10,7 +10,7 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "build:web": "vite build --mode web",
-    "build:ext": "vite build --mode ext"
+    "build:ext": "vite build --mode ext && node scripts/package-extension.mjs"
   },
   "dependencies": {
     "firebase": "latest",

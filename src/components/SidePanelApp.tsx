@@ -3,21 +3,29 @@ import { TopStatusBar } from './TopStatusBar';
 import { SourceIngestionPanel } from './SourceIngestionPanel';
 import { FirewallPipelineView } from './FirewallPipelineView';
 import { ExecutiveBriefViewer } from './ExecutiveBriefViewer';
+import { ProtectedFollowUp } from './ProtectedFollowUp';
 import { TelemetryPanel } from './TelemetryPanel';
+import { ComplianceAuditTrail } from './ComplianceAuditTrail';
 import { FirebaseConfigModal } from './FirebaseConfigModal';
 import {
   DEFAULT_REMOTE_CONFIG,
   getFirebaseStatus,
   initializeFirebaseServices,
 } from '../lib/firebase';
-import { runHybridAuditPipeline } from '../lib/hybridAi';
+import { runHybridAuditPipeline, runProtectedFollowUp } from '../lib/hybridAi';
+import {
+  recordComplianceReceipt,
+  subscribeComplianceReceipts,
+} from '../lib/complianceLedger';
 import { extractPdfTextLocally } from '../lib/pdfExtractor';
 import { ingestSelectableTabs } from '../lib/tabExtractor';
 import { VaultAdapter } from '../lib/vault';
 import type {
   AuditResult,
+  ComplianceReceipt,
   DocumentSource,
   FirebaseStatus,
+  FollowUpExchange,
   PipelineStageMetrics,
   PrivacyMode,
   RemoteConfigValues,
@@ -63,10 +71,15 @@ export function SidePanelApp({
 
   const [isRunning, setIsRunning] = useState(false);
   const [isParsingPdf, setIsParsingPdf] = useState(false);
+  const [isFollowUpRunning, setIsFollowUpRunning] = useState(false);
   const [stages, setStages] = useState<PipelineStageMetrics>(INITIAL_STAGES);
   const [vaultEntries, setVaultEntries] = useState<VaultEntry[]>([]);
   const [vaultPurged, setVaultPurged] = useState(false);
+  const [streamingBrief, setStreamingBrief] = useState<string | null>(null);
   const [audit, setAudit] = useState<AuditResult | null>(null);
+  const [followUps, setFollowUps] = useState<FollowUpExchange[]>([]);
+  const [receipts, setReceipts] = useState<ComplianceReceipt[]>([]);
+  const [highlightedPlaceholder, setHighlightedPlaceholder] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
   const refreshFirebase = async (forceReinit = false) => {
@@ -79,6 +92,17 @@ export function SidePanelApp({
   useEffect(() => {
     void refreshFirebase(false);
   }, []);
+
+  useEffect(() => {
+    const unsubscribe = subscribeComplianceReceipts(
+      firebaseStatus.authUid,
+      offlineSimulated,
+      (liveReceipts) => {
+        setReceipts(liveReceipts);
+      }
+    );
+    return unsubscribe;
+  }, [firebaseStatus.authUid, offlineSimulated]);
 
   const handleToggleSource = (id: string) => {
     onSourcesChange((prev) =>
@@ -121,6 +145,10 @@ export function SidePanelApp({
     setIsRunning(true);
     setVaultPurged(false);
     setStatusBanner(null);
+    setStreamingBrief(null);
+    setAudit(null);
+    setFollowUps([]);
+    setHighlightedPlaceholder(null);
 
     try {
       const result = await runHybridAuditPipeline({
@@ -129,20 +157,126 @@ export function SidePanelApp({
         offlineSimulated,
         remoteConfig: { ...remoteConfig, privacy_mode: privacyMode },
         vault: vaultRef.current,
-        onStageUpdate: (nextStages) => setStages(nextStages),
+        onStageUpdate: (nextStages) => {
+          setStages({ ...nextStages });
+          setVaultEntries(vaultRef.current.getAllEntries());
+        },
+        onStreamChunk: (partialSanitized) => {
+          setStreamingBrief(partialSanitized);
+        },
       });
 
-      setAudit(result);
-      setVaultEntries(result.vaultSnapshot);
-      setStages(result.stages);
-      if (result.runtimeWarning) {
-        setStatusBanner(result.runtimeWarning);
+      const receipt = await recordComplianceReceipt(
+        result,
+        firebaseStatus.authUid,
+        offlineSimulated
+      );
+
+      const enrichedAudit: AuditResult = {
+        ...result,
+        payloadSha256: receipt.payloadSha256,
+        receiptId: receipt.id,
+      };
+
+      setStreamingBrief(null);
+      setAudit(enrichedAudit);
+      setVaultEntries(enrichedAudit.vaultSnapshot);
+      setStages(enrichedAudit.stages);
+
+      if (receipt.storage === 'local') {
+        setReceipts((prev) => [receipt, ...prev].slice(0, 15));
+      }
+      if (enrichedAudit.runtimeWarning) {
+        setStatusBanner(enrichedAudit.runtimeWarning);
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Pipeline execution error';
       setStatusBanner(msg);
     } finally {
       setIsRunning(false);
+    }
+  };
+
+  const handleSubmitFollowUp = async (question: string) => {
+    if (!audit || isFollowUpRunning) return;
+    setIsFollowUpRunning(true);
+
+    const exchangeId = `qa-${Date.now()}`;
+    setFollowUps((prev) => [
+      {
+        id: exchangeId,
+        originalQuestion: question,
+        cloakedQuestion: 'Cloaking locally…',
+        sanitizedAnswer: '',
+        rehydratedAnswer: '',
+        route: offlineSimulated ? 'OFFLINE_LOCAL' : 'CLOUD_GEMINI',
+        ttftMs: 0,
+        totalMs: 0,
+        isStreaming: true,
+      },
+      ...prev,
+    ]);
+
+    try {
+      const result = await runProtectedFollowUp({
+        question,
+        exactCloudPayload: audit.exactCloudPayload,
+        sanitizedBrief: audit.sanitizedBrief,
+        privacyMode,
+        offlineSimulated,
+        remoteConfig: { ...remoteConfig, privacy_mode: privacyMode },
+        vault: vaultRef.current,
+        onCloakedQuestion: (cloaked) => {
+          setVaultEntries(vaultRef.current.getAllEntries());
+          setFollowUps((prev) =>
+            prev.map((item) =>
+              item.id === exchangeId ? { ...item, cloakedQuestion: cloaked } : item
+            )
+          );
+        },
+        onStreamChunk: (partialAnswer, ttftMs) => {
+          setFollowUps((prev) =>
+            prev.map((item) =>
+              item.id === exchangeId
+                ? {
+                    ...item,
+                    sanitizedAnswer: partialAnswer,
+                    ttftMs,
+                  }
+                : item
+            )
+          );
+        },
+      });
+
+      setVaultEntries(vaultRef.current.getAllEntries());
+      setFollowUps((prev) =>
+        prev.map((item) =>
+          item.id === exchangeId
+            ? {
+                ...item,
+                cloakedQuestion: result.cloakedQuestion,
+                sanitizedAnswer: result.sanitizedAnswer,
+                rehydratedAnswer: result.rehydratedAnswer,
+                route: result.route,
+                ttftMs: result.ttftMs,
+                totalMs: result.totalMs,
+                isStreaming: false,
+              }
+            : item
+        )
+      );
+      if (result.runtimeWarning) {
+        setStatusBanner(result.runtimeWarning);
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Follow-up error';
+      setStatusBanner(msg);
+      setFollowUps((prev) =>
+        prev.map((item) => (item.id === exchangeId ? { ...item, isStreaming: false } : item))
+      );
+    } finally {
+      setIsFollowUpRunning(false);
     }
   };
 
@@ -163,6 +297,7 @@ export function SidePanelApp({
     vaultRef.current.clearVault();
     setVaultEntries([]);
     setVaultPurged(true);
+    setHighlightedPlaceholder(null);
   };
 
   return (
@@ -184,7 +319,8 @@ export function SidePanelApp({
         {!firebaseStatus.initialized && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
             <span>
-              <strong>Local Judge Demo Mode active:</strong> Deterministic L1/L2 firewall &amp; Zero-PII proof run 100% locally. Add Firebase keys anytime for live cloud synthesis.
+              <strong>Local Judge Demo Mode active:</strong> Deterministic L1/L2 firewall &amp;
+              Zero-PII proof run 100% locally. Add Firebase keys anytime for live cloud synthesis.
             </span>
             <button
               type="button"
@@ -221,10 +357,34 @@ export function SidePanelApp({
         <FirewallPipelineView
           stages={stages}
           vaultEntries={vaultEntries}
+          highlightedPlaceholder={highlightedPlaceholder}
           onPurgeVault={handlePurgeVault}
         />
 
-        <ExecutiveBriefViewer audit={audit} vaultPurged={vaultPurged} />
+        <ExecutiveBriefViewer
+          audit={audit}
+          streamingSanitizedBrief={streamingBrief}
+          sources={sources}
+          vaultEntries={vaultEntries}
+          vaultPurged={vaultPurged}
+          highlightedPlaceholder={highlightedPlaceholder}
+          onSelectEntity={setHighlightedPlaceholder}
+        />
+
+        <ProtectedFollowUp
+          disabled={!audit || isRunning}
+          isSubmitting={isFollowUpRunning}
+          exchanges={followUps}
+          vaultEntries={vaultEntries}
+          vaultPurged={vaultPurged}
+          onSubmitQuestion={handleSubmitFollowUp}
+          onSelectEntity={setHighlightedPlaceholder}
+        />
+
+        <ComplianceAuditTrail
+          receipts={receipts}
+          firestoreReady={firebaseStatus.firestoreReady && !offlineSimulated}
+        />
 
         <TelemetryPanel
           audit={audit}

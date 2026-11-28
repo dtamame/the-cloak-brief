@@ -8,6 +8,9 @@ import {
   FileText,
   ShieldAlert,
   Loader2,
+  Download,
+  Puzzle,
+  X,
 } from 'lucide-react';
 import { SidePanelApp } from './SidePanelApp';
 import { extractPdfTextLocally } from '../lib/pdfExtractor';
@@ -28,6 +31,7 @@ export function WebPlaygroundShell({
   const [customUrl, setCustomUrl] = useState('https://internal.company.com/draft-memo');
   const [customContent, setCustomContent] = useState('');
   const [uploadingPdf, setUploadingPdf] = useState(false);
+  const [extPopoverOpen, setExtPopoverOpen] = useState(false);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeSource = sources.find((s) => s.id === activeTabId) ?? sources[0];
@@ -262,14 +266,59 @@ export function WebPlaygroundShell({
 
       {/* RIGHT 48%: CloakBrief Chrome Side Panel Frame */}
       <div className="flex flex-col bg-slate-950 lg:h-full lg:w-[48%]">
-        <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-3.5 py-1.5 text-[11px] text-slate-400">
+        <div className="relative flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-3.5 py-1.5 text-[11px] text-slate-400">
           <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
             <PanelRight className="h-3.5 w-3.5 text-emerald-400" />
-            Chrome Side Panel — CloakBrief Extension Preview
+            Chrome Side Panel — CloakBrief Preview
           </span>
-          <span className="font-mono text-[10px] text-slate-500">
-            Split-Screen Web Playground
-          </span>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setExtPopoverOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+            >
+              <Puzzle className="h-3 w-3 text-emerald-400" />
+              Install Chrome MV3 Extension (.zip)
+            </button>
+          </div>
+
+          {extPopoverOpen && (
+            <div className="absolute right-3 top-10 z-40 w-80 rounded-xl border border-slate-700 bg-slate-900 p-4 text-xs text-slate-200 shadow-2xl">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <span className="font-semibold text-slate-100">
+                  Load CloakBrief MV3 Extension
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setExtPopoverOpen(false)}
+                  className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                  aria-label="Close extension guide"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <ol className="mt-2.5 list-decimal space-y-1.5 pl-4 text-[11px] text-slate-300">
+                <li>Download and unzip the compiled MV3 extension archive below.</li>
+                <li>
+                  Open <code className="font-mono text-cyan-300">chrome://extensions</code> and
+                  enable <strong>Developer mode</strong>.
+                </li>
+                <li>
+                  Click <strong>Load unpacked</strong>, select the unzipped folder, and click the
+                  CloakBrief shield icon.
+                </li>
+              </ol>
+              <a
+                href="/cloak-brief-mv3-extension.zip"
+                download="cloak-brief-mv3-extension.zip"
+                className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download cloak-brief-mv3-extension.zip
+              </a>
+            </div>
+          )}
         </div>
 
         <div className="flex-1 overflow-hidden">

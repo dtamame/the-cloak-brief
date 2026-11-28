@@ -55,6 +55,13 @@ export interface DocumentSource {
   badge?: string;
 }
 
+export interface SanitizedSourceSnapshot {
+  id: string;
+  title: string;
+  originalText: string;
+  sanitizedText: string;
+}
+
 export interface TabTelemetry {
   tabId: string;
   tabTitle: string;
@@ -92,6 +99,35 @@ export interface PipelineStageMetrics {
   };
 }
 
+export interface ComplianceReceipt {
+  id: string;
+  payloadSha256: string;
+  documentCount: number;
+  layer1Redacted: number;
+  layer2Redacted: number;
+  totalVaultEntities: number;
+  privacyMode: PrivacyMode;
+  layer2Route: InferenceRoute;
+  layer3Route: InferenceRoute;
+  ttftMs: number;
+  totalLatencyMs: number;
+  zeroPiiVerified: boolean;
+  createdAt: number;
+  storage: 'firestore' | 'local';
+}
+
+export interface FollowUpExchange {
+  id: string;
+  originalQuestion: string;
+  cloakedQuestion: string;
+  sanitizedAnswer: string;
+  rehydratedAnswer: string;
+  route: InferenceRoute;
+  ttftMs: number;
+  totalMs: number;
+  isStreaming: boolean;
+}
+
 export interface AuditResult {
   id: string;
   timestamp: number;
@@ -99,6 +135,7 @@ export interface AuditResult {
   exactCloudPayload: string;
   rehydratedBrief: string;
   rehydrationTokens: RehydratedTokenMeta[];
+  sanitizedSources: SanitizedSourceSnapshot[];
   vaultSnapshot: VaultEntry[];
   tabTelemetry: TabTelemetry[];
   stages: PipelineStageMetrics;
@@ -106,6 +143,8 @@ export interface AuditResult {
   offlineSimulated: boolean;
   privacyMode: PrivacyMode;
   neutralizedPercent: number;
+  payloadSha256?: string;
+  receiptId?: string;
   runtimeWarning?: string | null;
 }
 
@@ -133,6 +172,7 @@ export interface FirebaseStatus {
   authUid: string | null;
   appCheckActive: boolean;
   remoteConfigLoaded: boolean;
+  firestoreReady: boolean;
   source: 'env' | 'session' | 'none';
   error: string | null;
 }

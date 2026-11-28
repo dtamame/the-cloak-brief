@@ -16,16 +16,19 @@ import type { PipelineStageMetrics, VaultEntry } from '../lib/types';
 interface FirewallPipelineViewProps {
   stages: PipelineStageMetrics;
   vaultEntries: VaultEntry[];
+  highlightedPlaceholder?: string | null;
   onPurgeVault: () => void;
 }
 
 export function FirewallPipelineView({
   stages,
   vaultEntries,
+  highlightedPlaceholder,
   onPurgeVault,
 }: FirewallPipelineViewProps) {
   const [vaultOpen, setVaultOpen] = useState(true);
   const [revealedKeys, setRevealedKeys] = useState<Record<string, boolean>>({});
+  const isDrawerExpanded = vaultOpen || Boolean(highlightedPlaceholder);
 
   const toggleReveal = (placeholder: string) => {
     setRevealedKeys((prev) => ({ ...prev, [placeholder]: !prev[placeholder] }));
@@ -168,19 +171,20 @@ export function FirewallPipelineView({
           </button>
         </div>
 
-        {vaultOpen && (
+        {isDrawerExpanded && (
           <div className="border-t border-slate-800/80">
             {vaultEntries.length === 0 ? (
               <p className="px-3 py-3 text-center text-[11px] text-slate-500">
                 Vault is empty. Run an audit to inspect intercepted entities.
               </p>
             ) : (
-              <div className="max-h-40 overflow-y-auto">
+              <div className="max-h-44 overflow-y-auto">
                 <table className="w-full text-left text-[11px]">
                   <thead className="sticky top-0 bg-slate-900/95 font-mono text-[10px] uppercase text-slate-400">
                     <tr>
                       <th className="px-2.5 py-1.5">Placeholder</th>
                       <th className="px-2.5 py-1.5">Intercepted Value</th>
+                      <th className="px-2.5 py-1.5">Sources</th>
                       <th className="px-2.5 py-1.5">Layer</th>
                       <th className="px-2.5 py-1.5 text-right">Reveal</th>
                     </tr>
@@ -188,17 +192,28 @@ export function FirewallPipelineView({
                   <tbody className="divide-y divide-slate-800/60">
                     {vaultEntries.map((entry) => {
                       const isRevealed = Boolean(revealedKeys[entry.placeholder]);
+                      const isHighlighted = highlightedPlaceholder === entry.placeholder;
                       return (
-                        <tr key={entry.placeholder} className="hover:bg-slate-900/60">
+                        <tr
+                          key={entry.placeholder}
+                          className={`transition ${
+                            isHighlighted
+                              ? 'bg-cyan-500/20 ring-1 ring-inset ring-cyan-400/70'
+                              : 'hover:bg-slate-900/60'
+                          }`}
+                        >
                           <td className="px-2.5 py-1.5 font-mono font-medium text-emerald-300">
                             {entry.placeholder}
                           </td>
-                          <td className="max-w-[160px] truncate px-2.5 py-1.5 font-mono text-slate-200">
+                          <td className="max-w-[140px] truncate px-2.5 py-1.5 font-mono text-slate-200">
                             {isRevealed ? (
                               <span className="text-amber-200">{entry.originalValue}</span>
                             ) : (
                               <span className="tracking-widest text-slate-500">••••••••••••</span>
                             )}
+                          </td>
+                          <td className="px-2.5 py-1.5 font-mono text-[10px] text-slate-400">
+                            {entry.sourceTabIds.length} tab{entry.sourceTabIds.length === 1 ? '' : 's'}
                           </td>
                           <td className="px-2.5 py-1.5">
                             <span

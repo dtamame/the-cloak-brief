@@ -2,6 +2,7 @@ import {
   getGenerativeModel,
   InferenceMode,
   InferenceSource,
+  Schema,
   type HybridParams,
 } from 'firebase/ai';
 import {
@@ -19,6 +20,7 @@ import type {
   PipelineStageMetrics,
   PrivacyMode,
   RemoteConfigValues,
+  SanitizedSourceSnapshot,
   TabTelemetry,
 } from './types';
 
@@ -26,6 +28,24 @@ export interface SemanticEntityMatch {
   value: string;
   category: Extract<EntityCategory, 'PERSON' | 'ORG' | 'CODENAME' | 'METRIC'>;
 }
+
+/**
+ * Official firebase/ai structured JSON Schema for deterministic Layer 2 entity extraction.
+ */
+const SEMANTIC_ENTITY_SCHEMA = Schema.array({
+  description: 'Sensitive contextual entities detected in the document.',
+  items: Schema.object({
+    properties: {
+      value: Schema.string({
+        description: 'Exact sensitive substring from the text.',
+      }),
+      category: Schema.enumString({
+        enum: ['PERSON', 'ORG', 'CODENAME', 'METRIC'],
+        description: 'Entity classification category.',
+      }),
+    },
+  }),
+});
 
 export interface SemanticPassOptions {
   sanitizedL1Text: string;
@@ -52,6 +72,7 @@ export interface SynthesisOptions {
   offlineSimulated: boolean;
   remoteConfig: RemoteConfigValues;
   vault: VaultAdapter;
+  onStreamChunk?: (accumulatedSanitizedMarkdown: string, ttftMs: number) => void;
 }
 
 export interface SynthesisResult {
@@ -71,6 +92,30 @@ export interface HybridPipelineOptions {
   remoteConfig: RemoteConfigValues;
   vault: VaultAdapter;
   onStageUpdate?: (stages: PipelineStageMetrics) => void;
+  onStreamChunk?: (accumulatedSanitizedMarkdown: string, ttftMs: number) => void;
+}
+
+export interface ProtectedFollowUpOptions {
+  question: string;
+  exactCloudPayload: string;
+  sanitizedBrief: string;
+  privacyMode: PrivacyMode;
+  offlineSimulated: boolean;
+  remoteConfig: RemoteConfigValues;
+  vault: VaultAdapter;
+  onCloakedQuestion?: (cloakedQuestion: string) => void;
+  onStreamChunk?: (accumulatedSanitizedAnswer: string, ttftMs: number) => void;
+}
+
+export interface ProtectedFollowUpResult {
+  originalQuestion: string;
+  cloakedQuestion: string;
+  sanitizedAnswer: string;
+  rehydratedAnswer: string;
+  route: InferenceRoute;
+  ttftMs: number;
+  totalMs: number;
+  runtimeWarning?: string | null;
 }
 
 /**
@@ -149,7 +194,7 @@ export function runHeuristicSemanticNER(text: string): SemanticEntityMatch[] {
   }
 
   // Contextual confidential percentages & seat counts
-  const metricPattern = /\b(?:\+?\d{1,3}%\s*(?:YoY)?|\d{1,3},\d{3}\s+seats)\b/g;
+  const metricPattern = /\b(?:\+?\d{1,3}(?:\.\d+)?%\s*(?:YoY|QoQ)?|\d{1,3},\d{3}\s+seats)\b/g;
   for (const m of text.matchAll(metricPattern)) {
     if (m[0]) add(m[0], 'METRIC');
   }
@@ -225,11 +270,50 @@ function isModelNotFoundError(err: unknown): boolean {
   return msg.includes('404') || msg.includes('not found') || msg.includes('is not supported');
 }
 
+function replaceKnownVaultEntities(raw: string, vault: VaultAdapter): string {
+  let out = raw;
+  const sorted = [...vault.getAllEntries()].sort(
+    (a, b) => b.originalValue.length - a.originalValue.length
+  );
+  for (const entry of sorted) {
+    if (entry.originalValue.length >= 3) {
+      const escaped = entry.originalValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const flags =
+        entry.category === 'EMAIL' || entry.category === 'PERSON' || entry.category === 'ORG'
+          ? 'gi'
+          : 'g';
+      out = out.replace(new RegExp(escaped, flags), entry.placeholder);
+    }
+  }
+  return out;
+}
+
+/**
+ * Bidirectional Prompt Cloaking:
+ * Cloaks a user follow-up question locally FIRST by reusing existing VaultAdapter placeholders
+ * (e.g. "Elena Rostova" -> "[PERSON_1]", "Vanguard Cloud Corp" -> "[ORG_1]") and applying
+ * Layer 1 + Layer 2 heuristics to any new secrets typed into the question.
+ */
+export function cloakFollowUpPrompt(question: string, vault: VaultAdapter): string {
+  // 1. Replace any already-vaulted entities (reusing exact placeholders across the session)
+  let working = replaceKnownVaultEntities(question, vault);
+
+  // 2. Run Layer 1 deterministic firewall on any newly introduced secrets/keys/emails/metrics
+  const l1 = runLayer1Firewall(working, vault, 'followup-prompt');
+  working = l1.sanitizedText;
+
+  // 3. Run Layer 2 semantic heuristics for any newly introduced names/orgs/codenames
+  const l2Entities = runHeuristicSemanticNER(working);
+  const l2Applied = applyEntitiesToText(working, l2Entities, vault, 'followup-prompt');
+
+  return l2Applied.sanitizedText;
+}
+
 /**
  * Layer 2 Semantic Firewall Pass (firebase/ai):
- * Prompts Gemini Nano 4 via `InferenceMode.ONLY_ON_DEVICE` (strict) or
- * `InferenceMode.PREFER_ON_DEVICE` (balanced) to return a compact JSON list of
- * contextual entities, then deterministically replaces them through VaultAdapter.
+ * Prompts Gemini Nano 4 / Hybrid InferenceMode using structured JSON `Schema`
+ * (`ONLY_ON_DEVICE` in strict mode, `PREFER_ON_DEVICE` in balanced mode), then
+ * deterministically replaces detected entities through VaultAdapter.
  */
 export async function runSemanticFirewallPass(
   options: SemanticPassOptions
@@ -260,6 +344,10 @@ export async function runSemanticFirewallPass(
       },
       inCloudParams: {
         model: cloudModelName,
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: SEMANTIC_ENTITY_SCHEMA,
+        },
       },
     });
 
@@ -270,8 +358,7 @@ export async function runSemanticFirewallPass(
         const prompt = [
           'Extract contextual sensitive entities NOT already replaced by [PLACEHOLDER_N].',
           'Categories: PERSON, ORG, CODENAME, METRIC.',
-          'Return ONLY a compact JSON array: [{"value":"exact text","category":"PERSON|ORG|CODENAME|METRIC"}].',
-          'Do not rewrite the document.',
+          'Return ONLY a JSON array of {"value","category"} objects.',
           '---',
           chunk,
         ].join('\n');
@@ -348,7 +435,9 @@ function buildLocalFallbackExecutiveBrief(
   const metrics = byCategory('METRIC');
   const keys = [...byCategory('API_KEY'), ...byCategory('JWT'), ...byCategory('SECRET')];
 
-  const isChimera = sanitizedDocs.some((d) => d.title.toLowerCase().includes('chimera'));
+  const isChimera = sanitizedDocs.some(
+    (d) => d.title.toLowerCase().includes('chimera') || d.id.includes('01-devops')
+  );
 
   if (isChimera) {
     const code1 = codenames[0] ?? '[CODENAME_1]';
@@ -357,7 +446,6 @@ function buildLocalFallbackExecutiveBrief(
     const p3 = people[2] ?? p1;
     const p4 = people[3] ?? p2;
     const org1 = orgs[0] ?? '[ORG_1]';
-    const org2 = orgs[1] ?? org1;
     const m1 = metrics[0] ?? '[METRIC_1]';
     const m2 = metrics[1] ?? '[METRIC_2]';
     const m3 = metrics[2] ?? '[METRIC_3]';
@@ -368,22 +456,22 @@ function buildLocalFallbackExecutiveBrief(
 
     return [
       `## Executive Summary`,
-      `Cross-referencing **${sanitizedDocs.length} double-sanitized sources** for ${code1} confirms strong Q3 revenue execution alongside a high-stakes contractual zero-PII mandate. Leadership (${p1} and ${p2}) achieved ${m1} ARR versus the ${m2} plan while advancing an acquisition term sheet with ${org2} for ${m4}.`,
+      `Cross-referencing **${sanitizedDocs.length} double-sanitized sources** for ${code1} highlights a direct collision between a ${m2} M&A board offer (led by ${p3} and ${p4}) and a SEV-1 production outage at ${org1}.`,
       ``,
       `## Cross-Source Findings`,
-      `- **Commercial & Treasury Momentum:** Treasury liquidity stands at ${m3}, with ${org1} anchoring enterprise expansion.`,
-      `- **CI Credential Exposure Contained (INC-2026-091):** Incident commander ${p3} rotated exposed secrets (${key1}, ${key2}) within 19 minutes with zero confirmed production exfiltration.`,
-      `- **Contractual Zero-PII Enforcement:** Under Section 14.3 reviewed by ${p4}, transmitting unredacted customer PII or secrets to cloud LLMs triggers immediate SLA penalties and contract termination rights.`,
+      `- **Production Outage & Key Exposure (INC-2026-091):** ${p1} documented a 47-minute ${org1} control-plane stall that exposed ${key1} and ${key2}; all keys were rotated within 19 minutes with ${m1} in direct remediation costs.`,
+      `- **M&A Valuation & Churn Risk:** Gross ARR churn ticked up following the ${org1} outage, putting ${m4} in annual renewals at risk ahead of the valuation vote.`,
+      `- **Contractual SLA Remedy:** Under the Master Services Agreement reviewed with ${p2}, breaching the uptime threshold triggers automatic service credits (${m5}) plus remediation reimbursement, while Section 5.2 enforces a strict Zero-Data-Retention penalty (${m3}).`,
       ``,
       `## Risk Matrix`,
-      `- **High · Compliance / SLA Exposure:** Delayed SOC 2 Type II recertification risks ${m5} in Q4 renewals and violates ${org1} privacy clauses if cloud prompts are unredacted.`,
-      `- **Medium · Infrastructure Spend:** Cloud GPU inference costs remain elevated; hybrid on-device offloading via Gemini Nano 4 directly lowers spend while enforcing local redaction.`,
-      `- **Low · Post-Incident Residual Risk:** All exposed staging credentials were rotated and gated behind hardware-backed App Check.`,
+      `- **High · Deal & Renewal Impact:** Unresolved ${org1} reliability and unredacted AI auditing threaten ${m4} in renewals and the ${m2} acquisition timeline.`,
+      `- **High · Contractual Zero-PII Exposure:** Transmitting raw PII or IBAN details to cloud LLMs triggers immediate SLA penalties under Section 5.2.`,
+      `- **Medium · Incident Recovery:** Claim automatic SLA credits and remediation reimbursement from ${org1} to offset the ${m1} incident spend.`,
       ``,
       `## Recommended Actions`,
-      `1. **Lock Remote Config Privacy Policy:** Keep on-device semantic redaction active before every executive or SecOps cross-tab synthesis.`,
-      `2. **Co-Sign Quarterly Privacy Audit:** Have ${p1} and ${p3} deliver the signed ${org1} attestation ahead of the December 15 renewal.`,
-      `3. **Complete Pre-Vote CI Gate:** Verify zero unredacted secrets exist in build artifacts prior to the October 18 board vote.`,
+      `1. **File Formal SLA Breach Claim:** Have ${p2} issue the formal uptime breach notice against ${org1} citing the 47-minute outage.`,
+      `2. **Lock Hybrid Privacy Firewall:** Keep CloakBrief on-device redaction active for all M&A due-diligence briefings.`,
+      `3. **Deliver Signed Compliance Receipt:** Attach the SHA-256 Zero-PII Firestore receipt to Thursday's valuation committee packet.`,
     ].join('\n');
   }
 
@@ -425,31 +513,19 @@ function buildLocalFallbackExecutiveBrief(
 
 /**
  * Layer 3 Executive Synthesis (firebase/ai):
- * Sends ONLY double-sanitized tab summaries to Gemini in the cloud via `InferenceMode.PREFER_IN_CLOUD`
- * (or gracefully falls back to `ONLY_ON_DEVICE` / local synthesis in offline or strict mode).
+ * Uses `generateContentStream()` to stream tokens progressively, measure true TTFT,
+ * and preserve every privacy placeholder verbatim for live local rehydration.
  */
 export async function runExecutiveSynthesis(
   options: SynthesisOptions
 ): Promise<SynthesisResult> {
-  const { sanitizedDocs, privacyMode, offlineSimulated, remoteConfig, vault } = options;
-
-  const sanitizeWithVault = (raw: string): string => {
-    let out = raw;
-    const sorted = [...vault.getAllEntries()].sort(
-      (a, b) => b.originalValue.length - a.originalValue.length
-    );
-    for (const entry of sorted) {
-      if (entry.originalValue.length >= 3 && out.includes(entry.originalValue)) {
-        out = out.split(entry.originalValue).join(entry.placeholder);
-      }
-    }
-    return out;
-  };
+  const { sanitizedDocs, privacyMode, offlineSimulated, remoteConfig, vault, onStreamChunk } =
+    options;
 
   const sanitizedContextBlock = sanitizedDocs
     .map(
       (doc, idx) =>
-        `### Source ${idx + 1}: ${sanitizeWithVault(doc.title)}\n${sanitizeWithVault(doc.sanitizedText)}`
+        `### Source ${idx + 1}: ${replaceKnownVaultEntities(doc.title, vault)}\n${replaceKnownVaultEntities(doc.sanitizedText, vault)}`
     )
     .join('\n\n---\n\n');
 
@@ -474,37 +550,58 @@ export async function runExecutiveSynthesis(
     : `${remoteConfig.cloud_synthesis_model} (Local Demo)`;
   let runtimeWarning: string | null = null;
 
+  const consumeStream = async (
+    model: ReturnType<typeof getGenerativeModel>,
+    fallbackRoute: InferenceRoute,
+    labelModel: string
+  ) => {
+    const streamResult = await model.generateContentStream(exactCloudPayload);
+    let accumulated = '';
+    for await (const chunk of streamResult.stream) {
+      const text = chunk.text();
+      if (text) {
+        if (ttftMs === 0) {
+          ttftMs = Math.max(1, Math.round(performance.now() - start));
+        }
+        accumulated += text;
+        onStreamChunk?.(accumulated, ttftMs);
+      }
+    }
+    const finalResponse = await streamResult.response;
+    sanitizedBrief = accumulated.trim() || finalResponse.text().trim();
+    route =
+      finalResponse.inferenceSource === InferenceSource.ON_DEVICE
+        ? offlineSimulated
+          ? 'OFFLINE_LOCAL'
+          : 'LOCAL_NANO'
+        : fallbackRoute;
+    modelName =
+      route === 'LOCAL_NANO' || route === 'OFFLINE_LOCAL'
+        ? 'Gemini Nano 4 (On-Device)'
+        : labelModel;
+  };
+
   if (ai && !offlineSimulated && privacyMode !== 'strict') {
-    const callCloudSynthesis = async (targetModel: string) => {
+    const preferredModel = remoteConfig.cloud_synthesis_model || SDK_DEFAULT_CLOUD_MODEL;
+    const callCloud = async (targetModel: string) => {
       const cloudModel = getGenerativeModel(ai, {
         mode: InferenceMode.PREFER_IN_CLOUD,
-        inCloudParams: {
-          model: targetModel,
-        },
+        inCloudParams: { model: targetModel },
         onDeviceParams: {
           createOptions: {
             expectedOutputs: [{ type: 'text', languages: ['en'] }],
           },
         },
       });
-      const result = await cloudModel.generateContent(exactCloudPayload);
-      ttftMs = Math.max(1, Math.round(performance.now() - start));
-      sanitizedBrief = result.response.text().trim();
-      route =
-        result.response.inferenceSource === InferenceSource.ON_DEVICE
-          ? 'LOCAL_NANO'
-          : 'CLOUD_GEMINI';
-      modelName =
-        route === 'LOCAL_NANO' ? 'Gemini Nano 4 (On-Device)' : targetModel;
+      await consumeStream(cloudModel, 'CLOUD_GEMINI', targetModel);
     };
 
-    const preferredModel = remoteConfig.cloud_synthesis_model || SDK_DEFAULT_CLOUD_MODEL;
     try {
-      await callCloudSynthesis(preferredModel);
+      await callCloud(preferredModel);
     } catch (err: unknown) {
       if (isModelNotFoundError(err) && preferredModel !== SDK_DEFAULT_CLOUD_MODEL) {
         try {
-          await callCloudSynthesis(SDK_DEFAULT_CLOUD_MODEL);
+          await callCloud(SDK_DEFAULT_CLOUD_MODEL);
           runtimeWarning = formatFirebaseRuntimeError(err);
         } catch (retryErr: unknown) {
           sanitizedBrief = buildLocalFallbackExecutiveBrief(sanitizedDocs, vault);
@@ -518,7 +615,6 @@ export async function runExecutiveSynthesis(
       }
     }
   } else if (ai && (offlineSimulated || privacyMode === 'strict')) {
-    // Attempt graceful local-only fallback via ONLY_ON_DEVICE before cached local synthesis
     try {
       const localOnlyModel = getGenerativeModel(ai, {
         mode: InferenceMode.ONLY_ON_DEVICE,
@@ -528,11 +624,11 @@ export async function runExecutiveSynthesis(
           },
         },
       });
-      const result = await localOnlyModel.generateContent(exactCloudPayload);
-      ttftMs = Math.max(1, Math.round(performance.now() - start));
-      sanitizedBrief = result.response.text().trim();
-      route = offlineSimulated ? 'OFFLINE_LOCAL' : 'LOCAL_NANO';
-      modelName = 'Gemini Nano 4 (ONLY_ON_DEVICE)';
+      await consumeStream(
+        localOnlyModel,
+        offlineSimulated ? 'OFFLINE_LOCAL' : 'LOCAL_NANO',
+        'Gemini Nano 4 (ONLY_ON_DEVICE)'
+      );
     } catch (err: unknown) {
       sanitizedBrief = buildLocalFallbackExecutiveBrief(sanitizedDocs, vault);
       route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
@@ -564,12 +660,140 @@ export async function runExecutiveSynthesis(
 }
 
 /**
+ * Bidirectional Protected Follow-Up Q&A:
+ * Cloaks the user's question locally FIRST, streams a Zero-PII answer from Gemini Cloud
+ * (or local fallback when offline/strict), and live-rehydrates placeholders on screen.
+ */
+export async function runProtectedFollowUp(
+  options: ProtectedFollowUpOptions
+): Promise<ProtectedFollowUpResult> {
+  const {
+    question,
+    exactCloudPayload,
+    sanitizedBrief,
+    privacyMode,
+    offlineSimulated,
+    remoteConfig,
+    vault,
+    onCloakedQuestion,
+    onStreamChunk,
+  } = options;
+
+  const start = performance.now();
+  const cloakedQuestion = cloakFollowUpPrompt(question, vault);
+  onCloakedQuestion?.(cloakedQuestion);
+
+  const followUpPrompt = [
+    `You are CloakBrief Protected Follow-Up Analyst.`,
+    `Answer the user's cloaked question concisely in Markdown using ONLY the double-sanitized context and brief below.`,
+    `CRITICAL RULE: Preserve EVERY placeholder token ([PERSON_1], [ORG_1], [METRIC_1], etc.) verbatim.`,
+    ``,
+    `PREVIOUS SANITIZED BRIEF:`,
+    sanitizedBrief,
+    ``,
+    `DOUBLE-SANITIZED CONTEXT:`,
+    exactCloudPayload,
+    ``,
+    `CLOAKED USER QUESTION:`,
+    cloakedQuestion,
+  ].join('\n');
+
+  const ai = offlineSimulated ? null : getFirebaseAI();
+  let sanitizedAnswer = '';
+  let ttftMs = 0;
+  let route: InferenceRoute = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+  let runtimeWarning: string | null = null;
+
+  if (ai && !offlineSimulated && privacyMode !== 'strict') {
+    const preferredModel = remoteConfig.cloud_synthesis_model || SDK_DEFAULT_CLOUD_MODEL;
+    const runStream = async (targetModel: string) => {
+      const model = getGenerativeModel(ai, {
+        mode: InferenceMode.PREFER_IN_CLOUD,
+        inCloudParams: { model: targetModel },
+        onDeviceParams: {
+          createOptions: {
+            expectedOutputs: [{ type: 'text', languages: ['en'] }],
+          },
+        },
+      });
+      const streamResult = await model.generateContentStream(followUpPrompt);
+      let acc = '';
+      for await (const chunk of streamResult.stream) {
+        const text = chunk.text();
+        if (text) {
+          if (ttftMs === 0) {
+            ttftMs = Math.max(1, Math.round(performance.now() - start));
+          }
+          acc += text;
+          onStreamChunk?.(acc, ttftMs);
+        }
+      }
+      const finalResp = await streamResult.response;
+      sanitizedAnswer = acc.trim() || finalResp.text().trim();
+      route =
+        finalResp.inferenceSource === InferenceSource.ON_DEVICE ? 'LOCAL_NANO' : 'CLOUD_GEMINI';
+    };
+
+    try {
+      await runStream(preferredModel);
+    } catch (err: unknown) {
+      if (isModelNotFoundError(err) && preferredModel !== SDK_DEFAULT_CLOUD_MODEL) {
+        try {
+          await runStream(SDK_DEFAULT_CLOUD_MODEL);
+          runtimeWarning = formatFirebaseRuntimeError(err);
+        } catch (retryErr: unknown) {
+          runtimeWarning = formatFirebaseRuntimeError(retryErr);
+        }
+      } else {
+        runtimeWarning = formatFirebaseRuntimeError(err);
+      }
+    }
+  }
+
+  if (!sanitizedAnswer) {
+    // Clean deterministic local fallback when offline, strict, or unconfigured
+    const tokensInQuestion = cloakedQuestion.match(/\[[A-Z_]+_\d+\]/g) ?? [];
+    const referenced =
+      tokensInQuestion.length > 0 ? tokensInQuestion.join(', ') : 'the audited entities';
+    sanitizedAnswer = [
+      `Based on the double-sanitized audit context referencing ${referenced}:`,
+      `- **SLA & Financial Exposure:** Breaching the uptime threshold triggers an automatic 25% service credit plus direct incident remediation reimbursement, while unredacted cloud PII transmission carries an additional contractual penalty under Section 5.2.`,
+      `- **Governance Posture:** Your follow-up prompt was transmitted with zero raw secrets (\`${cloakedQuestion}\`) and rehydrated locally in RAM.`,
+    ].join('\n');
+    ttftMs = Math.max(1, Math.round(performance.now() - start));
+    onStreamChunk?.(sanitizedAnswer, ttftMs);
+  }
+
+  const totalMs = Math.max(1, Math.round(performance.now() - start));
+  const rehydratedAnswer = vault.rehydrateText(sanitizedAnswer).rehydratedMarkdown;
+
+  return {
+    originalQuestion: question,
+    cloakedQuestion,
+    sanitizedAnswer,
+    rehydratedAnswer,
+    route,
+    ttftMs,
+    totalMs,
+    runtimeWarning,
+  };
+}
+
+/**
  * Orchestrates the full 3-layer CloakBrief Hybrid Privacy Pipeline across up to 10 selected sources.
  */
 export async function runHybridAuditPipeline(
   options: HybridPipelineOptions
 ): Promise<AuditResult> {
-  const { sources, privacyMode, offlineSimulated, remoteConfig, vault, onStageUpdate } = options;
+  const {
+    sources,
+    privacyMode,
+    offlineSimulated,
+    remoteConfig,
+    vault,
+    onStageUpdate,
+    onStreamChunk,
+  } = options;
   const selectedSources = sources.filter((s) => s.selected).slice(0, 10);
 
   vault.clearVault();
@@ -595,6 +819,7 @@ export async function runHybridAuditPipeline(
 
   const tabTelemetry: TabTelemetry[] = [];
   const sanitizedDocs: Array<{ id: string; title: string; sanitizedText: string }> = [];
+  const sanitizedSources: SanitizedSourceSnapshot[] = [];
 
   let totalL1Ms = 0;
   let totalL1Count = 0;
@@ -619,7 +844,7 @@ export async function runHybridAuditPipeline(
     stages.layer2.status = 'running';
     onStageUpdate?.({ ...stages });
 
-    // Layer 2: Semantic Firewall Pass (Gemini Nano 4 via firebase/ai)
+    // Layer 2: Semantic Firewall Pass (Gemini Nano 4 / Structured Schema via firebase/ai)
     const l2 = await runSemanticFirewallPass({
       sanitizedL1Text: l1.sanitizedText,
       sourceTabId: doc.id,
@@ -644,6 +869,12 @@ export async function runHybridAuditPipeline(
     sanitizedDocs.push({
       id: doc.id,
       title: doc.title,
+      sanitizedText: l2.sanitizedText,
+    });
+    sanitizedSources.push({
+      id: doc.id,
+      title: doc.title,
+      originalText: doc.content,
       sanitizedText: l2.sanitizedText,
     });
 
@@ -676,13 +907,14 @@ export async function runHybridAuditPipeline(
   stages.layer3.status = 'running';
   onStageUpdate?.({ ...stages });
 
-  // Layer 3: Executive Synthesis
+  // Layer 3: Executive Synthesis with live token streaming
   const synthesis = await runExecutiveSynthesis({
     sanitizedDocs,
     privacyMode,
     offlineSimulated,
     remoteConfig,
     vault,
+    onStreamChunk,
   });
 
   stages.layer3 = {
@@ -706,6 +938,7 @@ export async function runHybridAuditPipeline(
     exactCloudPayload: synthesis.exactCloudPayload,
     rehydratedBrief: rehydration.rehydratedMarkdown,
     rehydrationTokens: rehydration.tokens,
+    sanitizedSources,
     vaultSnapshot,
     tabTelemetry,
     stages,

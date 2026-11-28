@@ -12,4 +12,5 @@ firebase-debug.*.log
 coverage/
 playwright-report/
 test-results/
+public/cloak-brief-mv3-extension.zip
 .DS_Store

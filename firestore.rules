@@ -1,0 +1,56 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Zero-PII Cryptographic Compliance Receipts — authenticated user-scoped only
+    match /users/{userId}/complianceReceipts/{receiptId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+
+      allow create: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'payloadSha256',
+          'documentCount',
+          'layer1Redacted',
+          'layer2Redacted',
+          'totalVaultEntities',
+          'privacyMode',
+          'layer2Route',
+          'layer3Route',
+          'ttftMs',
+          'totalLatencyMs',
+          'zeroPiiVerified',
+          'createdAt'
+        ])
+        && request.resource.data.payloadSha256 is string
+        && request.resource.data.payloadSha256.size() == 64
+        && request.resource.data.documentCount is int
+        && request.resource.data.documentCount >= 0
+        && request.resource.data.documentCount <= 20
+        && request.resource.data.layer1Redacted is int
+        && request.resource.data.layer1Redacted >= 0
+        && request.resource.data.layer2Redacted is int
+        && request.resource.data.layer2Redacted >= 0
+        && request.resource.data.totalVaultEntities is int
+        && request.resource.data.totalVaultEntities >= 0
+        && request.resource.data.privacyMode in ['strict', 'balanced']
+        && request.resource.data.layer2Route is string
+        && request.resource.data.layer2Route.size() <= 32
+        && request.resource.data.layer3Route is string
+        && request.resource.data.layer3Route.size() <= 32
+        && request.resource.data.ttftMs is number
+        && request.resource.data.ttftMs >= 0
+        && request.resource.data.totalLatencyMs is number
+        && request.resource.data.totalLatencyMs >= 0
+        && request.resource.data.zeroPiiVerified is bool
+        && request.resource.data.createdAt is int;
+
+      // Immutable audit trail: no updates or deletes allowed
+      allow update, delete: if false;
+    }
+  }
+}
