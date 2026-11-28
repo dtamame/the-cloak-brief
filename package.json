@@ -1,0 +1,33 @@
+{
+  "name": "cloak-brief",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Privacy-first hybrid AI document briefing powered by Firebase AI Logic.",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build:web": "vite build --mode web",
+    "build:ext": "vite build --mode ext"
+  },
+  "dependencies": {
+    "firebase": "latest",
+    "lucide-react": "^0.511.0",
+    "pdfjs-dist": "^5.2.133",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.4",
+    "@types/chrome": "^0.0.323",
+    "@types/node": "^22.15.3",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tailwindcss": "^4.1.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.3",
+    "vitest": "^3.1.2"
+  }
+}

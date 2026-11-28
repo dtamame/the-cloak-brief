@@ -1,0 +1,236 @@
+import { useEffect, useRef, useState } from 'react';
+import { TopStatusBar } from './TopStatusBar';
+import { SourceIngestionPanel } from './SourceIngestionPanel';
+import { FirewallPipelineView } from './FirewallPipelineView';
+import { ExecutiveBriefViewer } from './ExecutiveBriefViewer';
+import { TelemetryPanel } from './TelemetryPanel';
+import { FirebaseConfigModal } from './FirebaseConfigModal';
+import {
+  DEFAULT_REMOTE_CONFIG,
+  getFirebaseStatus,
+  initializeFirebaseServices,
+} from '../lib/firebase';
+import { runHybridAuditPipeline } from '../lib/hybridPipeline';
+import { extractPdfTextLocally } from '../lib/pdfExtractor';
+import { ingestChromeTabs } from '../lib/tabIngestion';
+import { VolatileVault } from '../lib/vault';
+import type {
+  AuditResult,
+  DocumentSource,
+  FirebaseStatus,
+  PipelineStageMetrics,
+  PrivacyMode,
+  RemoteConfigValues,
+  VaultEntry,
+} from '../lib/types';
+
+interface SidePanelAppProps {
+  isExtension: boolean;
+  sources: DocumentSource[];
+  onSourcesChange: (updater: (prev: DocumentSource[]) => DocumentSource[]) => void;
+}
+
+const INITIAL_STAGES: PipelineStageMetrics = {
+  layer1: { status: 'idle', durationMs: 0, redactedCount: 0 },
+  layer2: {
+    status: 'idle',
+    durationMs: 0,
+    redactedCount: 0,
+    route: 'DETERMINISTIC_L1',
+    modeLabel: 'PREFER_ON_DEVICE',
+  },
+  layer3: {
+    status: 'idle',
+    durationMs: 0,
+    ttftMs: 0,
+    route: 'DETERMINISTIC_L1',
+    modelName: DEFAULT_REMOTE_CONFIG.cloud_synthesis_model,
+  },
+};
+
+export function SidePanelApp({
+  isExtension,
+  sources,
+  onSourcesChange,
+}: SidePanelAppProps) {
+  const vaultRef = useRef<VolatileVault>(new VolatileVault());
+
+  const [firebaseStatus, setFirebaseStatus] = useState<FirebaseStatus>(getFirebaseStatus());
+  const [remoteConfig, setRemoteConfig] = useState<RemoteConfigValues>(DEFAULT_REMOTE_CONFIG);
+  const [privacyMode, setPrivacyMode] = useState<PrivacyMode>(DEFAULT_REMOTE_CONFIG.privacy_mode);
+  const [offlineSimulated, setOfflineSimulated] = useState(false);
+  const [configModalOpen, setConfigModalOpen] = useState(false);
+
+  const [isRunning, setIsRunning] = useState(false);
+  const [isParsingPdf, setIsParsingPdf] = useState(false);
+  const [stages, setStages] = useState<PipelineStageMetrics>(INITIAL_STAGES);
+  const [vaultEntries, setVaultEntries] = useState<VaultEntry[]>([]);
+  const [vaultPurged, setVaultPurged] = useState(false);
+  const [audit, setAudit] = useState<AuditResult | null>(null);
+  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+
+  const refreshFirebase = async () => {
+    const { status, remoteConfig: fetchedRemote } = await initializeFirebaseServices();
+    setFirebaseStatus(status);
+    setRemoteConfig(fetchedRemote);
+    setPrivacyMode(fetchedRemote.privacy_mode);
+  };
+
+  useEffect(() => {
+    void refreshFirebase();
+  }, []);
+
+  const handleToggleSource = (id: string) => {
+    onSourcesChange((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, selected: !s.selected } : s))
+    );
+  };
+
+  const handleUploadPdf = async (file: File) => {
+    setIsParsingPdf(true);
+    setStatusBanner(null);
+    try {
+      const extracted = await extractPdfTextLocally(file);
+      const newDoc: DocumentSource = {
+        id: `pdf-${Date.now()}`,
+        title: `${extracted.fileName} (${extracted.pageCount}p)`,
+        url: `local-pdf://${extracted.fileName}`,
+        kind: 'pdf',
+        content: extracted.text,
+        selected: true,
+        badge: 'LOCAL PDF',
+      };
+      onSourcesChange((prev) => [newDoc, ...prev].slice(0, 10));
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'PDF extraction failed';
+      setStatusBanner(`PDF extraction error: ${msg}`);
+    } finally {
+      setIsParsingPdf(false);
+    }
+  };
+
+  const handleRefreshChromeTabs = async () => {
+    const tabs = await ingestChromeTabs(10);
+    if (tabs.length > 0) {
+      onSourcesChange(() => tabs);
+    }
+  };
+
+  const executePipeline = async (targetSources: DocumentSource[]) => {
+    if (isRunning) return;
+    setIsRunning(true);
+    setVaultPurged(false);
+    setStatusBanner(null);
+
+    try {
+      const result = await runHybridAuditPipeline({
+        sources: targetSources,
+        privacyMode,
+        offlineSimulated,
+        remoteConfig: { ...remoteConfig, privacy_mode: privacyMode },
+        vault: vaultRef.current,
+        onStageUpdate: (nextStages) => setStages(nextStages),
+      });
+
+      setAudit(result);
+      setVaultEntries(result.vaultSnapshot);
+      setStages(result.stages);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Pipeline execution error';
+      setStatusBanner(msg);
+    } finally {
+      setIsRunning(false);
+    }
+  };
+
+  const handleRunAudit = () => {
+    void executePipeline(sources);
+  };
+
+  const handleRunJudgeDemo = () => {
+    const updated = sources.map((s) => ({
+      ...s,
+      selected: Boolean(s.isSample),
+    }));
+    onSourcesChange(() => updated);
+    void executePipeline(updated);
+  };
+
+  const handlePurgeVault = () => {
+    vaultRef.current.purge();
+    setVaultEntries([]);
+    setVaultPurged(true);
+  };
+
+  return (
+    <div className="flex h-full flex-col bg-slate-950 text-slate-100">
+      <TopStatusBar
+        isExtension={isExtension}
+        firebaseStatus={firebaseStatus}
+        privacyMode={privacyMode}
+        onPrivacyModeChange={(mode) => {
+          setPrivacyMode(mode);
+          setRemoteConfig((prev) => ({ ...prev, privacy_mode: mode }));
+        }}
+        offlineSimulated={offlineSimulated}
+        onToggleOffline={() => setOfflineSimulated((prev) => !prev)}
+        onOpenConfigModal={() => setConfigModalOpen(true)}
+      />
+
+      <main className="flex-1 space-y-3 overflow-y-auto p-3">
+        {!firebaseStatus.initialized && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+            <span>
+              <strong>Local Judge Demo Mode active:</strong> Deterministic L1/L2 firewall &amp; Zero-PII proof run 100% locally. Add Firebase keys anytime for live cloud synthesis.
+            </span>
+            <button
+              type="button"
+              onClick={() => setConfigModalOpen(true)}
+              className="shrink-0 rounded border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 font-semibold text-amber-100 hover:bg-amber-500/30"
+            >
+              Configure Firebase
+            </button>
+          </div>
+        )}
+
+        {statusBanner && (
+          <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+            {statusBanner}
+          </div>
+        )}
+
+        <SourceIngestionPanel
+          sources={sources}
+          isExtension={isExtension}
+          isRunning={isRunning}
+          isParsingPdf={isParsingPdf}
+          onToggleSource={handleToggleSource}
+          onUploadPdf={handleUploadPdf}
+          onRunAudit={handleRunAudit}
+          onRunJudgeDemo={handleRunJudgeDemo}
+          onRefreshChromeTabs={isExtension ? handleRefreshChromeTabs : undefined}
+        />
+
+        <FirewallPipelineView
+          stages={stages}
+          vaultEntries={vaultEntries}
+          onPurgeVault={handlePurgeVault}
+        />
+
+        <ExecutiveBriefViewer audit={audit} vaultPurged={vaultPurged} />
+
+        <TelemetryPanel
+          audit={audit}
+          remoteConfig={{ ...remoteConfig, privacy_mode: privacyMode }}
+        />
+      </main>
+
+      <FirebaseConfigModal
+        open={configModalOpen}
+        firebaseStatus={firebaseStatus}
+        onClose={() => setConfigModalOpen(false)}
+        onConfigUpdated={refreshFirebase}
+      />
+    </div>
+  );
+}

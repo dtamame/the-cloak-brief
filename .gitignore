@@ -1,0 +1,13 @@
+node_modules/
+dist/
+dist-web/
+dist-ext/
+.env
+.env.local
+.env.*.local
+*.local
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+coverage/
+.DS_Store

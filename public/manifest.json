@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "CloakBrief — Hybrid Privacy Firewall",
+  "version": "0.1.0",
+  "description": "Zero-PII multi-tab and PDF executive briefing powered by Gemini Nano 4 on-device redaction and Firebase AI Logic.",
+  "permissions": [
+    "sidePanel",
+    "storage",
+    "activeTab",
+    "scripting",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Open CloakBrief SidePanel"
+  },
+  "side_panel": {
+    "default_path": "index.html"
+  }
+}
