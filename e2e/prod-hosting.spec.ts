@@ -14,11 +14,23 @@ test.describe('Production Firebase Hosting Audit', () => {
     await expect(page.getByText('CloakBrief').first()).toBeVisible();
     await expect(page.getByText('Firebase AI Live')).toBeVisible({ timeout: 20_000 });
 
-    // 3. Confirm downloadable /cloak-brief-mv3-extension.zip returns HTTP 200
+    // 3. Confirm downloadable MV3 .zip, sample PDF, and sample multimodal PNG screenshot all return HTTP 200
     const zipRes = await page.request.get(`${PROD_URL}/cloak-brief-mv3-extension.zip`);
     expect(zipRes.status()).toBe(200);
     const zipBytes = (await zipRes.body()).byteLength;
     expect(zipBytes).toBeGreaterThan(100_000);
+
+    const pdfRes = await page.request.get(`${PROD_URL}/sample-docs/03-vanguard-master-sla.pdf`);
+    expect(pdfRes.status()).toBe(200);
+    const pdfBytes = (await pdfRes.body()).byteLength;
+    expect(pdfBytes).toBeGreaterThan(1_000);
+
+    const pngRes = await page.request.get(
+      `${PROD_URL}/sample-docs/04-production-incident-screenshot.png`
+    );
+    expect(pngRes.status()).toBe(200);
+    const pngBytes = (await pngRes.body()).byteLength;
+    expect(pngBytes).toBeGreaterThan(5_000);
 
     // 4. Confirm Anonymous Auth, App Check, and Remote Config on production
     const authBadge = page.locator('span', { hasText: /^Auth:/ }).first();
@@ -59,6 +71,10 @@ test.describe('Production Firebase Hosting Audit', () => {
           httpStatus: response?.status(),
           zipStatus: zipRes.status(),
           zipBytes,
+          pdfStatus: pdfRes.status(),
+          pdfBytes,
+          pngStatus: pngRes.status(),
+          pngBytes,
           authText: await authBadge.innerText(),
           appCheckText: await appCheckBadge.innerText(),
           remoteConfigText: await rcBadge.innerText(),

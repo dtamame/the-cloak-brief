@@ -5,10 +5,10 @@
 ## Part 1: Ready-to-Paste Devpost Copy
 
 ### Project Title
-**CloakBrief — Hybrid Privacy Firewall for Multi-Tab & PDF Executive Briefings**
+**CloakBrief — Hybrid Privacy Firewall for Multi-Tab, PDF & Multimodal Screenshot Briefings**
 
 ### Elevator Pitch (Under 200 Characters)
-A Chrome MV3 SidePanel & Web Playground that redacts secrets locally with Gemini Nano 4 + Firebase AI Logic before streaming zero-PII cross-tab executive briefs and SHA-256 Firestore receipts.
+A Chrome MV3 SidePanel & Web Playground that redacts web tabs, local PDFs, and incident screenshots with Gemini Nano 4 + Firebase AI Logic before streaming zero-PII briefs and SHA-256 receipts.
 
 ### Live Demo URL
 https://fb-ailogic26vrt-3276.web.app
@@ -25,7 +25,7 @@ Pasting those documents into a cloud AI assistant is an instant compliance viola
 ### What it does
 CloakBrief acts as a **2-Layer Local Privacy Firewall + Cloud Reasoning Engine** running from a single codebase as both a **Chrome Extension Manifest V3 SidePanel** and a **Split-Screen Web Playground**:
 
-1. **Multi-Tab & Local PDF Ingestion:** Ingests up to 10 live Chrome tabs (without mutating page DOMs) or locally dropped PDFs via an offline-bundled `pdfjs-dist` worker.
+1. **3-Modality Local Ingestion (Multi-Tab Web + Local PDF + Multimodal Incident Screenshots):** Ingests up to 10 live Chrome tabs (without mutating page DOMs), locally dropped PDFs via an offline-bundled `pdfjs-dist` worker, and `.png`/`.jpg`/`.webp` production incident screenshots via `firebase/ai` multimodal `inlineData` (`expectedInputs: [{ type: 'text', languages: ['en'] }, { type: 'image' }]`).
 2. **Layer 1 — Sub-5ms Deterministic Firewall:** Pure TypeScript regex + Shannon entropy scanner intercepts Stripe/Google/GitHub/AWS API keys, Bearer/JWT tokens, DB URIs, IPv4/IPv6 CIDRs, IBANs, credit cards, SSNs/EINs, emails, phones, and currency metrics before any model runs.
 3. **Layer 2 — On-Device Semantic Redaction (`firebase/ai`):** Uses `getGenerativeModel` with `InferenceMode.ONLY_ON_DEVICE` (`strict`) or `InferenceMode.PREFER_ON_DEVICE` (`balanced`) and structured JSON `Schema` to catch contextual people, organizations, and secret codenames, mapping every entity through a **RAM-only Volatile Session Vault** (`chrome.storage.session` / `sessionStorage`) with cross-tab deduplication (`Elena Rostova` -> `[PERSON_1]` across every tab).
 4. **Layer 3 — Zero-PII Cloud Synthesis & Streaming (`firebase/ai`):** Streams a cross-document Executive Brief via `generateContentStream()` using ONLY double-sanitized placeholders, then live-rehydrates real names locally on screen.

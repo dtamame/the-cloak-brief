@@ -1,6 +1,6 @@
-# CloakBrief — Hybrid Privacy Firewall for Multi-Tab & PDF Executive Briefings
+# CloakBrief — Hybrid Privacy Firewall for Multi-Tab, PDF & Multimodal Screenshot Briefings
 
-> **#BuildHybridAI 2026 Hackathon Submission** · Powered exclusively by the official **Firebase AI Logic SDK (`firebase/ai`)**, **Gemini Nano 4** on-device inference, **Gemini Cloud** streaming synthesis, **App Check**, **Remote Config**, **Anonymous Auth**, **Cloud Firestore**, and **Firebase Hosting**.
+> **#BuildHybridAI 2026 Hackathon Submission** · Powered exclusively by the official **Firebase AI Logic SDK (`firebase/ai`)**, **Gemini Nano 4** on-device inference (text + multimodal `inlineData`), **Gemini Cloud** streaming synthesis, **App Check**, **Remote Config**, **Anonymous Auth**, **Cloud Firestore**, and **Firebase Hosting**.
 >
 > **Live Split-Screen Web Playground:** https://fb-ailogic26vrt-3276.web.app
 
@@ -8,7 +8,7 @@
 
 ## The Problem: Why Enterprise AI Adoption Stalls
 
-Every day, executives, incident commanders, and legal teams need to synthesize information scattered across **10+ sensitive browser tabs and local PDFs**—DevOps incident logs containing live API keys and internal CIDRs, confidential M&A board threads, and Master Services Agreements with IBANs and penalty clauses.
+Every day, executives, incident commanders, and legal teams need to synthesize information scattered across **3 enterprise modalities**: **10+ live browser tabs**, **local PDFs**, and **production incident screenshots**—DevOps crash logs containing live API keys and internal CIDRs, confidential M&A board threads, Master Services Agreements with IBAN wire details, and terminal crash screenshots.
 
 Pure-cloud AI assistants create an unacceptable compliance breach: **pasting raw documents into cloud LLM prompts leaks PII, credentials, and trade secrets**—violating NDAs, SOC 2, and zero-data-retention clauses. Conversely, pure on-device small models lack the long-context reasoning depth required to synthesize complex cross-document risk matrices.
 
@@ -36,7 +36,7 @@ Pure-cloud AI assistants create an unacceptable compliance breach: **pasting raw
 
 ```mermaid
 flowchart LR
-    A["Up to 10 Browser Tabs + Local PDFs (pdf.js)"] --> B["Layer 1: Deterministic Local Firewall\nRegex + Shannon Entropy (<5ms)"]
+    A["3-Modality Local Ingestion:\nUp to 10 Web Tabs + Local PDFs (pdf.js)\n+ Multimodal Incident Screenshots (inlineData)"] --> B["Layer 1: Deterministic Local Firewall\nRegex + Shannon Entropy (<5ms)"]
     B --> C["Layer 2: On-Device Semantic Redaction\nfirebase/ai · Gemini Nano 4 + Schema\nONLY_ON_DEVICE / PREFER_ON_DEVICE"]
     B -.-> V[("Volatile Session Vault\nRAM-Only / sessionStorage\nchrome.storage.session")]
     C -.-> V
@@ -90,7 +90,7 @@ CloakBrief is built exclusively on the official Firebase web SDK (zero legacy `f
 
 ### Option A: Live Hosted Split-Screen Web Playground (Instant — 10 Seconds)
 1. Visit **https://fb-ailogic26vrt-3276.web.app**.
-2. On the **left 52%**, inspect the 3 interconnected **Project Chimera M&A & Production Security Audit** tabs (`01-devops-incident-report.md`, `02-ma-executive-email-thread.html`, `03-vanguard-master-sla.pdf`), or add a **+ New Custom Tab** / drop a local **PDF**.
+2. On the **left 52%**, inspect all **4 interconnected Project Chimera M&A & Production Security Audit** sources across 3 modalities (`01-devops-incident-report.md`, `02-ma-executive-email-thread.html`, `03-vanguard-master-sla.pdf`, and `04-production-incident-screenshot.png`), or add a **+ New Custom Tab** / drop any local **PDF or Screenshot (`.png`/`.jpg`/`.webp`)**.
 3. On the **right 48%**, click **"1-Click Judge Demo: Run Full Audit"**.
 4. Watch Layer 1 (<5ms Regex/Entropy) -> Layer 2 (Structured Semantic NER) -> Layer 3 (Live Streamed Synthesis), then hover/click any highlighted pill for **Entity X-Ray** and switch to **Exact Sanitized Cloud Payload (Zero-PII Proof)** or **Source Sanitization Diff**.
 5. Test **Bidirectional Protected Follow-Up Q&A** by clicking a suggested prompt and watching your question cloak locally (`Elena Rostova` -> `[PERSON_3]`) before streaming back rehydrated.
