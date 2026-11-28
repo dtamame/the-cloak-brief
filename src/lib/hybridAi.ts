@@ -9,6 +9,7 @@ import {
 import {
   formatFirebaseRuntimeError,
   getFirebaseAI,
+  refreshAppCheckTokenOnAuthError,
   SDK_DEFAULT_CLOUD_MODEL,
 } from './firebase';
 import { runLayer1Firewall } from './layer1Firewall';
@@ -362,6 +363,17 @@ function isModelNotFoundError(err: unknown): boolean {
   return msg.includes('404') || msg.includes('not found') || msg.includes('is not supported');
 }
 
+function isAppCheckAuthError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err ?? '').toLowerCase();
+  return (
+    msg.includes('401') ||
+    msg.includes('403') ||
+    msg.includes('app check') ||
+    msg.includes('appcheck') ||
+    msg.includes('token is invalid')
+  );
+}
+
 function replaceKnownVaultEntities(raw: string, vault: VaultAdapter): string {
   let out = raw;
   const sorted = [...vault.getAllEntries()].sort(
@@ -479,7 +491,24 @@ export async function runSemanticFirewallPass(
     try {
       await runWithModel(remoteConfig.cloud_synthesis_model || SDK_DEFAULT_CLOUD_MODEL);
     } catch (err: unknown) {
-      if (
+      if (isAppCheckAuthError(err)) {
+        const refreshed = await refreshAppCheckTokenOnAuthError();
+        if (refreshed) {
+          try {
+            await runWithModel(remoteConfig.cloud_synthesis_model || SDK_DEFAULT_CLOUD_MODEL);
+          } catch (retryErr: unknown) {
+            route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+            executedEngine = 'LOCAL_HEURISTIC_SHIELD';
+            inferenceSource = 'NONE';
+            runtimeWarning = formatFirebaseRuntimeError(retryErr);
+          }
+        } else {
+          route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+          executedEngine = 'LOCAL_HEURISTIC_SHIELD';
+          inferenceSource = 'NONE';
+          runtimeWarning = formatFirebaseRuntimeError(err);
+        }
+      } else if (
         isModelNotFoundError(err) &&
         remoteConfig.cloud_synthesis_model !== SDK_DEFAULT_CLOUD_MODEL
       ) {
@@ -699,7 +728,22 @@ export async function runExecutiveSynthesis(
     try {
       await callCloud(preferredModel);
     } catch (err: unknown) {
-      if (isModelNotFoundError(err) && preferredModel !== SDK_DEFAULT_CLOUD_MODEL) {
+      if (isAppCheckAuthError(err)) {
+        const refreshed = await refreshAppCheckTokenOnAuthError();
+        if (refreshed) {
+          try {
+            await callCloud(preferredModel);
+          } catch (retryErr: unknown) {
+            sanitizedBrief = buildLocalFallbackExecutiveBrief(sanitizedDocs, vault);
+            route = 'DETERMINISTIC_L1';
+            runtimeWarning = formatFirebaseRuntimeError(retryErr);
+          }
+        } else {
+          sanitizedBrief = buildLocalFallbackExecutiveBrief(sanitizedDocs, vault);
+          route = 'DETERMINISTIC_L1';
+          runtimeWarning = formatFirebaseRuntimeError(err);
+        }
+      } else if (isModelNotFoundError(err) && preferredModel !== SDK_DEFAULT_CLOUD_MODEL) {
         try {
           await callCloud(SDK_DEFAULT_CLOUD_MODEL);
           runtimeWarning = formatFirebaseRuntimeError(err);
@@ -829,7 +873,18 @@ export async function runProtectedFollowUp(
     try {
       await runStream(preferredModel);
     } catch (err: unknown) {
-      if (isModelNotFoundError(err) && preferredModel !== SDK_DEFAULT_CLOUD_MODEL) {
+      if (isAppCheckAuthError(err)) {
+        const refreshed = await refreshAppCheckTokenOnAuthError();
+        if (refreshed) {
+          try {
+            await runStream(preferredModel);
+          } catch (retryErr: unknown) {
+            runtimeWarning = formatFirebaseRuntimeError(retryErr);
+          }
+        } else {
+          runtimeWarning = formatFirebaseRuntimeError(err);
+        }
+      } else if (isModelNotFoundError(err) && preferredModel !== SDK_DEFAULT_CLOUD_MODEL) {
         try {
           await runStream(SDK_DEFAULT_CLOUD_MODEL);
           runtimeWarning = formatFirebaseRuntimeError(err);

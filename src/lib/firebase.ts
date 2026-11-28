@@ -167,6 +167,43 @@ export function getFirebaseFirestore(): Firestore | null {
   return activeFirestore;
 }
 
+export function getFirebaseAppCheck(): AppCheck | null {
+  return activeAppCheck;
+}
+
+/**
+ * Forces a fresh App Check token exchange (bypassing memory & IndexedDB caches).
+ * Used automatically to recover from stale/expired token 401/403 responses.
+ */
+export async function refreshAppCheckTokenOnAuthError(): Promise<boolean> {
+  if (!activeAppCheck) return false;
+  try {
+    const result = await getAppCheckToken(activeAppCheck, true);
+    return Boolean(result?.token && result.token.split('.').length === 3);
+  } catch (err: unknown) {
+    console.error('[CloakBrief][AppCheck] Force token refresh failed:', err);
+    return false;
+  }
+}
+
+/**
+ * Clears stale cached App Check tokens from IndexedDB so an outdated or invalid
+ * extension token can never linger across reloads or debug token updates.
+ */
+async function clearStaleAppCheckIndexedDb(): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  try {
+    await new Promise<void>((resolve) => {
+      const req = indexedDB.deleteDatabase('firebase-app-check-database');
+      req.onsuccess = () => resolve();
+      req.onerror = () => resolve();
+      req.onblocked = () => resolve();
+    });
+  } catch {
+    // Ignore IndexedDB errors in restricted contexts
+  }
+}
+
 export function getRemoteConfigValues(): RemoteConfigValues {
   return { ...cachedRemoteValues };
 }
@@ -205,10 +242,28 @@ export function parseProtobufTtlMs(ttl: string | undefined): number {
   return Math.max(60_000, Math.round(Number(match[1]) * 1000));
 }
 
-function resolveExtensionDebugToken(config: FirebaseRuntimeConfig): string {
+async function resolveExtensionDebugTokenAsync(
+  config: FirebaseRuntimeConfig
+): Promise<string> {
   const configured = config.appCheckDebugToken?.trim();
   if (configured && configured.toLowerCase() !== 'true') {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      void chrome.storage.local.set({ [EXT_DEBUG_TOKEN_KEY]: configured }).catch(() => {});
+    }
     return configured;
+  }
+
+  // Check chrome.storage.local for a previously saved extension debug token
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    try {
+      const stored = await chrome.storage.local.get(EXT_DEBUG_TOKEN_KEY);
+      const saved = stored[EXT_DEBUG_TOKEN_KEY];
+      if (typeof saved === 'string' && saved.trim().length >= 16) {
+        return saved.trim();
+      }
+    } catch {
+      // Ignore storage access errors
+    }
   }
 
   if (typeof self !== 'undefined') {
@@ -226,6 +281,9 @@ function resolveExtensionDebugToken(config: FirebaseRuntimeConfig): string {
       }
       const generated = crypto.randomUUID().toUpperCase();
       window.sessionStorage.setItem(EXT_DEBUG_TOKEN_KEY, generated);
+      if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+        void chrome.storage.local.set({ [EXT_DEBUG_TOKEN_KEY]: generated }).catch(() => {});
+      }
       return generated;
     }
   } catch {
@@ -238,6 +296,7 @@ function resolveExtensionDebugToken(config: FirebaseRuntimeConfig): string {
 /**
  * Exchanges a Firebase App Check debug token directly over HTTPS without loading
  * any external reCAPTCHA script (100% Chrome Extension MV3 CSP compliant).
+ * Returns a real Firebase App Check JWT (never the raw debug UUID).
  */
 export async function exchangeExtensionDebugToken(
   config: Pick<FirebaseRuntimeConfig, 'projectId' | 'appId' | 'apiKey'>,
@@ -257,19 +316,41 @@ export async function exchangeExtensionDebugToken(
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
+    let serverMessage = errText.slice(0, 220);
+    try {
+      const parsed = JSON.parse(errText) as { error?: { message?: string; status?: string } };
+      if (parsed?.error?.message) {
+        serverMessage = `${parsed.error.status ?? res.status}: ${parsed.error.message}`;
+      }
+    } catch {
+      // Keep raw snippet
+    }
+
+    console.error('[CloakBrief][AppCheck] :exchangeDebugToken failed', {
+      httpStatus: res.status,
+      projectId: config.projectId,
+      appId: config.appId,
+      debugTokenPrefix: `${debugToken.slice(0, 8)}…`,
+      serverMessage,
+    });
+
     if (res.status === 403 || res.status === 401) {
       throw new Error(
-        `App Check debug token rejected (HTTP ${res.status}). Register token "${debugToken}" in Firebase Console → App Check → Apps → Manage debug tokens, or paste your registered UUID in Config.`
+        `App Check debug token rejected (HTTP ${res.status} — ${serverMessage}). Register token "${debugToken}" in Firebase Console → App Check → Apps → Manage debug tokens, or paste your registered UUID in Config.`
       );
     }
     throw new Error(
-      `App Check debug exchange failed (HTTP ${res.status}): ${errText.slice(0, 160)}`
+      `App Check debug exchange failed (HTTP ${res.status}): ${serverMessage}`
     );
   }
 
   const data = (await res.json()) as { token?: string; ttl?: string };
-  if (!data.token) {
-    throw new Error('App Check debug exchange response missing token.');
+  if (!data.token || data.token.split('.').length !== 3) {
+    console.error('[CloakBrief][AppCheck] Unexpected non-JWT response from :exchangeDebugToken', {
+      hasToken: Boolean(data.token),
+      ttl: data.ttl,
+    });
+    throw new Error('App Check debug exchange returned an invalid non-JWT token.');
   }
 
   return {
@@ -340,13 +421,17 @@ export async function initializeFirebaseServices(forceReinit = false): Promise<{
         const isProdHosting = isProductionHostingDomain();
 
         if (isExtRuntime) {
-          const extDebugToken = resolveExtensionDebugToken(config);
+          const extDebugToken = await resolveExtensionDebugTokenAsync(config);
           console.info(
-            `[CloakBrief] Chrome Extension MV3 App Check Debug Token (CustomProvider): ${extDebugToken}`
+            `[CloakBrief] Chrome Extension MV3 App Check CustomProvider active (debug token: ${extDebugToken})`
           );
 
-          // Ensure @firebase/app-check delegates directly to our CSP-safe CustomProvider
-          // (allowing live hot-swapping of debug tokens via Config modal without stale debugState)
+          // Clear stale cached IndexedDB tokens before initializing CustomProvider
+          // so old/invalid tokens from earlier sessions never cause 401s.
+          await clearStaleAppCheckIndexedDb();
+
+          // Keep global debug flag unset while initializing so @firebase/app-check
+          // NEVER locks into static debugState and ALWAYS delegates to CustomProvider.getToken().
           delete debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN;
 
           const extensionProvider = new CustomProvider({
@@ -357,14 +442,19 @@ export async function initializeFirebaseServices(forceReinit = false): Promise<{
             provider: extensionProvider,
             isTokenAutoRefreshEnabled: true,
           });
-          debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN = extDebugToken;
           appCheckActive = Boolean(activeAppCheck);
 
-          // Probe token exchange once so unregistered debug tokens surface clear guidance immediately
+          // Force-refresh immediately to verify a real exchanged App Check JWT is issued
           try {
-            await getAppCheckToken(activeAppCheck, false);
-          } catch {
-            appCheckNotice = `Chrome Extension App Check debug token "${extDebugToken}" is not registered yet. Register it in Firebase Console → App Check → Apps → Manage debug tokens, or open Config and paste your registered UUID.`;
+            const exchanged = await getAppCheckToken(activeAppCheck, true);
+            if (!exchanged?.token || exchanged.token.split('.').length !== 3) {
+              appCheckNotice = `Chrome Extension App Check returned an invalid token. Open Config and paste a registered debug UUID (or register "${extDebugToken}" in Firebase Console → App Check → Apps → Manage debug tokens).`;
+            }
+          } catch (probeErr: unknown) {
+            const detail = probeErr instanceof Error ? probeErr.message : String(probeErr);
+            appCheckNotice = detail.includes('Register token')
+              ? detail
+              : `Chrome Extension App Check debug token "${extDebugToken}" is not registered yet. Register it in Firebase Console → App Check → Apps → Manage debug tokens, or open Config and paste your registered UUID.`;
           }
         } else {
           const allowDebugToken =

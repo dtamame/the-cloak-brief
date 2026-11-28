@@ -28,7 +28,11 @@ export function FirebaseConfigModal({
   const [authDomain, setAuthDomain] = useState(existing?.authDomain ?? '');
   const [messagingSenderId, setMessagingSenderId] = useState(existing?.messagingSenderId ?? '');
   const [appCheckSiteKey, setAppCheckSiteKey] = useState(existing?.appCheckSiteKey ?? '');
-  const [appCheckDebugToken, setAppCheckDebugToken] = useState(existing?.appCheckDebugToken ?? '');
+  const [appCheckDebugToken, setAppCheckDebugToken] = useState(
+    existing?.appCheckDebugToken?.toLowerCase() === 'true'
+      ? ''
+      : (existing?.appCheckDebugToken ?? '')
+  );
   const [saving, setSaving] = useState(false);
 
   if (!open) return null;

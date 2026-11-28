@@ -68,4 +68,27 @@ describe('Chrome Extension MV3 App Check CustomProvider Helpers', () => {
       )
     ).rejects.toThrow(/Register token "11111111-2222-4333-8444-555555555555"/);
   });
+
+  it('rejects non-JWT raw UUID responses from debug exchange to prevent 401 errors', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ token: '11111111-2222-4333-8444-555555555555', ttl: '3600s' }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }
+      )
+    );
+
+    await expect(
+      exchangeExtensionDebugToken(
+        {
+          projectId: 'fb-ailogic26vrt-3276',
+          appId: '1:169133783264:web:2d02a371188f2b9c08f885',
+          apiKey: 'AIzaTestKey',
+        },
+        '11111111-2222-4333-8444-555555555555'
+      )
+    ).rejects.toThrow(/invalid non-JWT token/i);
+  });
 });
