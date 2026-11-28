@@ -179,11 +179,21 @@ export function runHeuristicSemanticNER(text: string): SemanticEntityMatch[] {
     if (m[1]) add(m[1], 'ORG');
   }
 
-  // Executive/person names near roles or conjunctions
+  // Executive/person names near roles (strip Markdown headings first so "## Timeline & Error Trace" isn't matched)
+  const nonHeadingText = text
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('#'))
+    .join('\n');
+
   const roleContextPattern =
     /(?:Prepared by|Incident Commander|External Counsel|Vendor Legal Contact|Customer Executive Sponsor|From|To|signed by|Contact|Director|Officer|Engineer|Counsel|Esq\.|&)\s*:?\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})/g;
-  for (const m of text.matchAll(roleContextPattern)) {
-    if (m[1] && !/\b(?:Inc\.?|LLC|Corp\.?|Labs)\b/.test(m[1])) add(m[1], 'PERSON');
+  for (const m of nonHeadingText.matchAll(roleContextPattern)) {
+    if (
+      m[1] &&
+      !/\b(?:Inc\.?|LLC|Corp\.?|Labs|Trace|Cause|Credit|Risk|Impact|Valuation|Churn)\b/.test(m[1])
+    ) {
+      add(m[1], 'PERSON');
+    }
   }
 
   // Capitalized person names followed by title parentheses, email placeholder, or ", Esq."

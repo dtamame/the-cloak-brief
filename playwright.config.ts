@@ -1,5 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
+const prodUrl = process.env.PLAYWRIGHT_BASE_URL;
+
 export default defineConfig({
   testDir: './e2e',
   timeout: 90_000,
@@ -9,14 +11,16 @@ export default defineConfig({
   fullyParallel: false,
   reporter: 'list',
   use: {
-    baseURL: 'http://localhost:5173',
+    baseURL: prodUrl || 'http://localhost:5173',
     headless: true,
     viewport: { width: 1440, height: 900 },
   },
-  webServer: {
-    command: 'npm run dev -- --port 5173 --strictPort',
-    url: 'http://localhost:5173',
-    reuseExistingServer: false,
-    timeout: 30_000,
-  },
+  webServer: prodUrl
+    ? undefined
+    : {
+        command: 'npm run dev -- --port 5173 --strictPort',
+        url: 'http://localhost:5173',
+        reuseExistingServer: false,
+        timeout: 30_000,
+      },
 });

@@ -8,9 +8,10 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test e2e/live-firebase.spec.ts",
     "build:web": "vite build --mode web",
-    "build:ext": "vite build --mode ext && node scripts/package-extension.mjs"
+    "build:ext": "vite build --mode ext && node scripts/package-extension.mjs",
+    "build": "npm run typecheck && npm run test && npm run build:ext && npm run build:web"
   },
   "dependencies": {
     "firebase": "latest",
