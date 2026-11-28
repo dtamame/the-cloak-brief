@@ -309,6 +309,16 @@ export function WebPlaygroundShell({
                   CloakBrief shield icon.
                 </li>
               </ol>
+              <div className="mt-2.5 rounded-lg border border-slate-800 bg-slate-950/90 p-2 text-[10px] text-slate-400">
+                <div className="font-semibold text-cyan-300">On-Device Gemini Nano 4 Flags:</div>
+                <div className="mt-0.5 font-mono text-[9.5px] text-slate-300">
+                  Chrome 158+: <span className="text-emerald-300">#prompt-api</span> &amp;{' '}
+                  <span className="text-emerald-300">#prompt-api-multimodal-input</span> → Enabled
+                </div>
+                <div className="mt-0.5 font-mono text-[9px] text-slate-500">
+                  Chrome 138–155 legacy: #prompt-api-for-gemini-nano &amp; #optimization-guide-on-device-model
+                </div>
+              </div>
               <a
                 href="/cloak-brief-mv3-extension.zip"
                 download="cloak-brief-mv3-extension.zip"

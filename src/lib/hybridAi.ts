@@ -4,6 +4,7 @@ import {
   InferenceSource,
   Schema,
   type HybridParams,
+  type OnDeviceParams,
 } from 'firebase/ai';
 import {
   formatFirebaseRuntimeError,
@@ -16,13 +17,91 @@ import type {
   AuditResult,
   DocumentSource,
   EntityCategory,
+  ExecutedEngine,
   InferenceRoute,
+  NanoAvailability,
   PipelineStageMetrics,
   PrivacyMode,
   RemoteConfigValues,
   SanitizedSourceSnapshot,
   TabTelemetry,
 } from './types';
+
+/**
+ * Chrome 158+ Built-in AI language attestation parameters passed to every
+ * firebase/ai `onDeviceParams.createOptions` call to eliminate LanguageModel console warnings.
+ */
+export const CHROME_158_ON_DEVICE_PARAMS: OnDeviceParams = {
+  createOptions: {
+    expectedInputs: [{ type: 'text', languages: ['en'] }],
+    expectedOutputs: [{ type: 'text', languages: ['en'] }],
+  },
+};
+
+interface ChromeLanguageModelGlobal {
+  LanguageModel?: {
+    availability?: (options?: {
+      expectedInputs?: Array<{ type: string; languages?: string[] }>;
+      expectedOutputs?: Array<{ type: string; languages?: string[] }>;
+    }) => Promise<string>;
+  };
+}
+
+/**
+ * Checks Chrome Built-in Gemini Nano 4 availability strictly as a read-only capability diagnostic
+ * with explicit Chrome 158+ language attestation. All inference stays strictly inside `firebase/ai`.
+ */
+export async function detectOnDeviceNanoAvailability(): Promise<NanoAvailability> {
+  if (typeof globalThis === 'undefined') return 'unavailable';
+  const lm = (globalThis as unknown as ChromeLanguageModelGlobal).LanguageModel;
+  if (!lm || typeof lm.availability !== 'function') {
+    return 'unavailable';
+  }
+  try {
+    const raw = await lm.availability({
+      expectedInputs: [{ type: 'text', languages: ['en'] }],
+      expectedOutputs: [{ type: 'text', languages: ['en'] }],
+    });
+    const normalized = String(raw).toLowerCase();
+    if (normalized === 'available' || normalized === 'readily') return 'available';
+    if (normalized === 'downloadable' || normalized === 'after-download') return 'downloadable';
+    if (normalized === 'downloading') return 'downloading';
+    return 'unavailable';
+  } catch {
+    return 'unavailable';
+  }
+}
+
+/**
+ * Warms up / downloads on-device Gemini Nano 4 weights through the official
+ * `firebase/ai` GenerativeModel.initializeDeviceModel() API with live progress callbacks.
+ */
+export async function warmUpOnDeviceNano(
+  onProgress?: (percent: number) => void,
+  cloudModelName: string = SDK_DEFAULT_CLOUD_MODEL
+): Promise<NanoAvailability> {
+  const ai = getFirebaseAI();
+  if (!ai) {
+    return detectOnDeviceNanoAvailability();
+  }
+
+  const hybridModel = getGenerativeModel(ai, {
+    mode: InferenceMode.PREFER_ON_DEVICE,
+    onDeviceParams: CHROME_158_ON_DEVICE_PARAMS,
+    inCloudParams: { model: cloudModelName },
+  });
+
+  await hybridModel.initializeDeviceModel((progressValue: number) => {
+    const pct =
+      progressValue <= 1
+        ? Math.max(0, Math.min(100, Math.round(progressValue * 100)))
+        : Math.max(0, Math.min(100, Math.round(progressValue)));
+    onProgress?.(pct);
+  });
+
+  onProgress?.(100);
+  return detectOnDeviceNanoAvailability();
+}
 
 export interface SemanticEntityMatch {
   value: string;
@@ -62,6 +141,8 @@ export interface SemanticPassResult {
   ttftMs: number;
   redactedCount: number;
   route: InferenceRoute;
+  executedEngine: ExecutedEngine;
+  inferenceSource: 'ON_DEVICE' | 'IN_CLOUD' | 'NONE';
   chunksProcessed: number;
   runtimeWarning?: string | null;
 }
@@ -339,6 +420,8 @@ export async function runSemanticFirewallPass(
   let totalRedacted = 0;
   let ttftMs = 0;
   let route: InferenceRoute = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+  let executedEngine: ExecutedEngine = 'LOCAL_HEURISTIC_SHIELD';
+  let inferenceSource: 'ON_DEVICE' | 'IN_CLOUD' | 'NONE' = 'NONE';
   let runtimeWarning: string | null = null;
 
   if (ai && !offlineSimulated) {
@@ -347,11 +430,7 @@ export async function runSemanticFirewallPass(
         privacyMode === 'strict'
           ? InferenceMode.ONLY_ON_DEVICE
           : InferenceMode.PREFER_ON_DEVICE,
-      onDeviceParams: {
-        createOptions: {
-          expectedOutputs: [{ type: 'text', languages: ['en'] }],
-        },
-      },
+      onDeviceParams: CHROME_158_ON_DEVICE_PARAMS,
       inCloudParams: {
         model: cloudModelName,
         generationConfig: {
@@ -379,7 +458,15 @@ export async function runSemanticFirewallPass(
         }
 
         const source = result.response.inferenceSource;
-        route = source === InferenceSource.ON_DEVICE ? 'LOCAL_NANO' : 'CLOUD_GEMINI';
+        if (source === InferenceSource.ON_DEVICE) {
+          route = 'LOCAL_NANO';
+          executedEngine = 'ON_DEVICE_NANO';
+          inferenceSource = 'ON_DEVICE';
+        } else {
+          route = 'CLOUD_GEMINI';
+          executedEngine = 'CLOUD_FALLBACK_GEMINI';
+          inferenceSource = 'IN_CLOUD';
+        }
 
         const aiEntities = parseSemanticEntitiesJson(result.response.text());
         const applied = applyEntitiesToText(workingText, aiEntities, vault, sourceTabId);
@@ -400,10 +487,14 @@ export async function runSemanticFirewallPass(
           runtimeWarning = formatFirebaseRuntimeError(err);
         } catch (retryErr: unknown) {
           route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+          executedEngine = 'LOCAL_HEURISTIC_SHIELD';
+          inferenceSource = 'NONE';
           runtimeWarning = formatFirebaseRuntimeError(retryErr);
         }
       } else {
         route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+        executedEngine = 'LOCAL_HEURISTIC_SHIELD';
+        inferenceSource = 'NONE';
         runtimeWarning = formatFirebaseRuntimeError(err);
       }
     }
@@ -426,6 +517,8 @@ export async function runSemanticFirewallPass(
     ttftMs,
     redactedCount: totalRedacted,
     route,
+    executedEngine,
+    inferenceSource,
     chunksProcessed: chunks.length,
     runtimeWarning,
   };
@@ -597,11 +690,7 @@ export async function runExecutiveSynthesis(
       const cloudModel = getGenerativeModel(ai, {
         mode: InferenceMode.PREFER_IN_CLOUD,
         inCloudParams: { model: targetModel },
-        onDeviceParams: {
-          createOptions: {
-            expectedOutputs: [{ type: 'text', languages: ['en'] }],
-          },
-        },
+        onDeviceParams: CHROME_158_ON_DEVICE_PARAMS,
       });
       await consumeStream(cloudModel, 'CLOUD_GEMINI', targetModel);
     };
@@ -628,11 +717,7 @@ export async function runExecutiveSynthesis(
     try {
       const localOnlyModel = getGenerativeModel(ai, {
         mode: InferenceMode.ONLY_ON_DEVICE,
-        onDeviceParams: {
-          createOptions: {
-            expectedOutputs: [{ type: 'text', languages: ['en'] }],
-          },
-        },
+        onDeviceParams: CHROME_158_ON_DEVICE_PARAMS,
       });
       await consumeStream(
         localOnlyModel,
@@ -720,11 +805,7 @@ export async function runProtectedFollowUp(
       const model = getGenerativeModel(ai, {
         mode: InferenceMode.PREFER_IN_CLOUD,
         inCloudParams: { model: targetModel },
-        onDeviceParams: {
-          createOptions: {
-            expectedOutputs: [{ type: 'text', languages: ['en'] }],
-          },
-        },
+        onDeviceParams: CHROME_158_ON_DEVICE_PARAMS,
       });
       const streamResult = await model.generateContentStream(followUpPrompt);
       let acc = '';
@@ -815,6 +896,8 @@ export async function runHybridAuditPipeline(
       durationMs: 0,
       redactedCount: 0,
       route: offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1',
+      executedEngine: 'LOCAL_HEURISTIC_SHIELD',
+      inferenceSource: 'NONE',
       modeLabel: privacyMode === 'strict' ? 'ONLY_ON_DEVICE' : 'PREFER_ON_DEVICE',
     },
     layer3: {
@@ -836,6 +919,8 @@ export async function runHybridAuditPipeline(
   let totalL2Ms = 0;
   let totalL2Count = 0;
   let aggregateL2Route: InferenceRoute = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+  let aggregateL2Engine: ExecutedEngine = 'LOCAL_HEURISTIC_SHIELD';
+  let aggregateL2Source: 'ON_DEVICE' | 'IN_CLOUD' | 'NONE' = 'NONE';
   let firstRuntimeWarning: string | null = null;
 
   for (const doc of selectedSources) {
@@ -870,10 +955,17 @@ export async function runHybridAuditPipeline(
 
     totalL2Ms += l2.durationMs;
     totalL2Count += l2.redactedCount;
-    if (l2.route === 'LOCAL_NANO') {
+    if (l2.executedEngine === 'ON_DEVICE_NANO') {
       aggregateL2Route = 'LOCAL_NANO';
-    } else if (l2.route === 'CLOUD_GEMINI' && aggregateL2Route !== 'LOCAL_NANO') {
+      aggregateL2Engine = 'ON_DEVICE_NANO';
+      aggregateL2Source = 'ON_DEVICE';
+    } else if (
+      l2.executedEngine === 'CLOUD_FALLBACK_GEMINI' &&
+      aggregateL2Engine !== 'ON_DEVICE_NANO'
+    ) {
       aggregateL2Route = 'CLOUD_GEMINI';
+      aggregateL2Engine = 'CLOUD_FALLBACK_GEMINI';
+      aggregateL2Source = 'IN_CLOUD';
     }
 
     sanitizedDocs.push({
@@ -895,6 +987,8 @@ export async function runHybridAuditPipeline(
       tabId: doc.id,
       tabTitle: doc.title,
       route: l2.route,
+      executedEngine: l2.executedEngine,
+      inferenceSource: l2.inferenceSource,
       l1Ms: l1.durationMs,
       l1Count: l1.redactedCount,
       l2Ms: l2.durationMs,
@@ -912,6 +1006,8 @@ export async function runHybridAuditPipeline(
     durationMs: Number(totalL2Ms.toFixed(1)),
     redactedCount: totalL2Count,
     route: aggregateL2Route,
+    executedEngine: aggregateL2Engine,
+    inferenceSource: aggregateL2Source,
     modeLabel: privacyMode === 'strict' ? 'ONLY_ON_DEVICE' : 'PREFER_ON_DEVICE',
   };
   stages.layer3.status = 'running';

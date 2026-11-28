@@ -12,7 +12,12 @@ import {
   getFirebaseStatus,
   initializeFirebaseServices,
 } from '../lib/firebase';
-import { runHybridAuditPipeline, runProtectedFollowUp } from '../lib/hybridAi';
+import {
+  detectOnDeviceNanoAvailability,
+  runHybridAuditPipeline,
+  runProtectedFollowUp,
+  warmUpOnDeviceNano,
+} from '../lib/hybridAi';
 import {
   recordComplianceReceipt,
   subscribeComplianceReceipts,
@@ -26,6 +31,7 @@ import type {
   DocumentSource,
   FirebaseStatus,
   FollowUpExchange,
+  NanoReadinessState,
   PipelineStageMetrics,
   PrivacyMode,
   RemoteConfigValues,
@@ -45,6 +51,8 @@ const INITIAL_STAGES: PipelineStageMetrics = {
     durationMs: 0,
     redactedCount: 0,
     route: 'DETERMINISTIC_L1',
+    executedEngine: 'LOCAL_HEURISTIC_SHIELD',
+    inferenceSource: 'NONE',
     modeLabel: 'PREFER_ON_DEVICE',
   },
   layer3: {
@@ -81,6 +89,12 @@ export function SidePanelApp({
   const [receipts, setReceipts] = useState<ComplianceReceipt[]>([]);
   const [highlightedPlaceholder, setHighlightedPlaceholder] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [nanoReadiness, setNanoReadiness] = useState<NanoReadinessState>({
+    status: 'unavailable',
+    downloadProgress: null,
+    isWarmingUp: false,
+    error: null,
+  });
 
   const refreshFirebase = async (forceReinit = false) => {
     const { status, remoteConfig: fetchedRemote } = await initializeFirebaseServices(forceReinit);
@@ -91,7 +105,47 @@ export function SidePanelApp({
 
   useEffect(() => {
     void refreshFirebase(false);
+    void detectOnDeviceNanoAvailability().then((status) => {
+      setNanoReadiness((prev) => ({ ...prev, status }));
+    });
   }, []);
+
+  const handleWarmUpNano = async () => {
+    if (nanoReadiness.isWarmingUp) return;
+    setNanoReadiness((prev) => ({
+      ...prev,
+      status: 'downloading',
+      downloadProgress: 0,
+      isWarmingUp: true,
+      error: null,
+    }));
+    try {
+      const nextStatus = await warmUpOnDeviceNano(
+        (percent) => {
+          setNanoReadiness((prev) => ({
+            ...prev,
+            status: percent >= 100 ? 'available' : 'downloading',
+            downloadProgress: percent,
+          }));
+        },
+        remoteConfig.cloud_synthesis_model
+      );
+      setNanoReadiness({
+        status: nextStatus,
+        downloadProgress: nextStatus === 'available' ? 100 : null,
+        isWarmingUp: false,
+        error: null,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to warm up on-device Gemini Nano 4';
+      setNanoReadiness((prev) => ({
+        ...prev,
+        isWarmingUp: false,
+        error: msg,
+      }));
+      setStatusBanner(msg);
+    }
+  };
 
   useEffect(() => {
     const unsubscribe = subscribeComplianceReceipts(
@@ -305,6 +359,8 @@ export function SidePanelApp({
       <TopStatusBar
         isExtension={isExtension}
         firebaseStatus={firebaseStatus}
+        nanoReadiness={nanoReadiness}
+        onWarmUpNano={() => void handleWarmUpNano()}
         privacyMode={privacyMode}
         onPrivacyModeChange={(mode) => {
           setPrivacyMode(mode);

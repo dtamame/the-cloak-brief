@@ -21,6 +21,24 @@ export type InferenceRoute =
   | 'OFFLINE_LOCAL'
   | 'DETERMINISTIC_L1';
 
+export type ExecutedEngine =
+  | 'ON_DEVICE_NANO'
+  | 'CLOUD_FALLBACK_GEMINI'
+  | 'LOCAL_HEURISTIC_SHIELD';
+
+export type NanoAvailability =
+  | 'available'
+  | 'downloadable'
+  | 'downloading'
+  | 'unavailable';
+
+export interface NanoReadinessState {
+  status: NanoAvailability;
+  downloadProgress: number | null;
+  isWarmingUp: boolean;
+  error?: string | null;
+}
+
 export interface VaultEntry {
   placeholder: string;
   category: EntityCategory;
@@ -66,6 +84,8 @@ export interface TabTelemetry {
   tabId: string;
   tabTitle: string;
   route: InferenceRoute;
+  executedEngine: ExecutedEngine;
+  inferenceSource: 'ON_DEVICE' | 'IN_CLOUD' | 'NONE';
   l1Ms: number;
   l1Count: number;
   l2Ms: number;
@@ -88,6 +108,8 @@ export interface PipelineStageMetrics {
     durationMs: number;
     redactedCount: number;
     route: InferenceRoute;
+    executedEngine: ExecutedEngine;
+    inferenceSource: 'ON_DEVICE' | 'IN_CLOUD' | 'NONE';
     modeLabel: string;
   };
   layer3: {

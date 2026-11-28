@@ -1,8 +1,8 @@
-import { Activity, Cpu, Cloud, Shield, Sliders, WifiOff, ShieldCheck } from 'lucide-react';
+import { Activity, Cpu, Cloud, Shield, Sliders, ShieldCheck } from 'lucide-react';
 import type {
   AuditResult,
+  ExecutedEngine,
   FirebaseStatus,
-  InferenceRoute,
   RemoteConfigValues,
 } from '../lib/types';
 
@@ -12,35 +12,27 @@ interface TelemetryPanelProps {
   firebaseStatus: FirebaseStatus;
 }
 
-function RoutePill({ route }: { route: InferenceRoute }) {
-  if (route === 'LOCAL_NANO') {
+function ExecutedEnginePill({ engine }: { engine: ExecutedEngine }) {
+  if (engine === 'ON_DEVICE_NANO') {
     return (
-      <span className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-cyan-300">
+      <span className="inline-flex items-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
         <Cpu className="h-2.5 w-2.5" />
-        LOCAL_NANO
+        ON_DEVICE · GEMINI NANO 4 (0 B network)
       </span>
     );
   }
-  if (route === 'CLOUD_GEMINI') {
+  if (engine === 'CLOUD_FALLBACK_GEMINI') {
     return (
-      <span className="inline-flex items-center gap-1 rounded border border-indigo-500/40 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-indigo-300">
+      <span className="inline-flex items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-200">
         <Cloud className="h-2.5 w-2.5" />
-        CLOUD_GEMINI
-      </span>
-    );
-  }
-  if (route === 'OFFLINE_LOCAL') {
-    return (
-      <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-300">
-        <WifiOff className="h-2.5 w-2.5" />
-        OFFLINE_LOCAL
+        CLOUD_FALLBACK · GEMINI
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
+    <span className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-cyan-200">
       <Shield className="h-2.5 w-2.5" />
-      DETERMINISTIC_L1
+      LOCAL_HEURISTIC_SHIELD
     </span>
   );
 }
@@ -113,8 +105,11 @@ export function TelemetryPanel({
               <div className="min-w-0 flex-1 truncate font-medium text-slate-200">
                 {tab.tabTitle}
               </div>
-              <div className="flex items-center gap-2 font-mono text-[10px] text-slate-400">
-                <RoutePill route={tab.route} />
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-400">
+                <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[9px] text-slate-400">
+                  Policy: {remoteConfig.privacy_mode === 'strict' ? 'ONLY_ON_DEVICE' : 'PREFER_ON_DEVICE'}
+                </span>
+                <ExecutedEnginePill engine={tab.executedEngine} />
                 <span>TTFT {tab.ttftMs}ms</span>
                 <span>Total {tab.totalLatencyMs}ms</span>
               </div>

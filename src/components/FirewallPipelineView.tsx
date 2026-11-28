@@ -11,7 +11,29 @@ import {
   ChevronUp,
   KeyRound,
 } from 'lucide-react';
-import type { PipelineStageMetrics, VaultEntry } from '../lib/types';
+import type { ExecutedEngine, PipelineStageMetrics, VaultEntry } from '../lib/types';
+
+function ExecutedEngineBadge({ engine }: { engine: ExecutedEngine }) {
+  if (engine === 'ON_DEVICE_NANO') {
+    return (
+      <span className="inline-flex items-center rounded border border-emerald-500/50 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
+        ON_DEVICE · GEMINI NANO 4 (0 B network)
+      </span>
+    );
+  }
+  if (engine === 'CLOUD_FALLBACK_GEMINI') {
+    return (
+      <span className="inline-flex items-center rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-200">
+        CLOUD_FALLBACK · GEMINI
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center rounded border border-cyan-500/40 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-cyan-200">
+      LOCAL_HEURISTIC_SHIELD
+    </span>
+  );
+}
 
 interface FirewallPipelineViewProps {
   stages: PipelineStageMetrics;
@@ -95,14 +117,19 @@ export function FirewallPipelineView({
               {stages.layer2.durationMs}ms
             </span>
           </div>
-          <div className="mt-1 flex items-baseline justify-between">
+          <div className="mt-1 flex items-baseline justify-between gap-1">
             <span className="font-mono text-base font-bold text-slate-100">
               {stages.layer2.redactedCount}
             </span>
-            <span className="truncate font-mono text-[9px] text-cyan-400/90">
-              {stages.layer2.modeLabel}
+            <span className="truncate font-mono text-[9px] text-slate-400">
+              Policy: {stages.layer2.modeLabel}
             </span>
           </div>
+          {stages.layer2.status === 'done' && (
+            <div className="mt-1.5">
+              <ExecutedEngineBadge engine={stages.layer2.executedEngine} />
+            </div>
+          )}
         </div>
 
         <ArrowRight className="mx-auto hidden h-4 w-4 text-slate-600 sm:block" />

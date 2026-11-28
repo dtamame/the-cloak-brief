@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CHROME_158_ON_DEVICE_PARAMS,
   chunkTextForLocalModel,
+  detectOnDeviceNanoAvailability,
   runHybridAuditPipeline,
   runSemanticFirewallPass,
 } from '../hybridAi';
@@ -60,5 +62,16 @@ describe('Hybrid AI Privacy Pipeline', () => {
     expect(audit.sanitizedBrief).toContain('## Risk Matrix');
     expect(audit.rehydratedBrief).toContain('Elena Rostova');
     expect(audit.rehydrationTokens.length).toBeGreaterThan(0);
+    expect(audit.stages.layer2.executedEngine).toBe('LOCAL_HEURISTIC_SHIELD');
+  });
+
+  it('provides Chrome 158+ language attestation options and detects unavailable in Node', async () => {
+    expect(CHROME_158_ON_DEVICE_PARAMS.createOptions?.expectedInputs).toEqual([
+      { type: 'text', languages: ['en'] },
+    ]);
+    expect(CHROME_158_ON_DEVICE_PARAMS.createOptions?.expectedOutputs).toEqual([
+      { type: 'text', languages: ['en'] },
+    ]);
+    expect(await detectOnDeviceNanoAvailability()).toBe('unavailable');
   });
 });

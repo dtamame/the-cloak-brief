@@ -38,7 +38,8 @@ CloakBrief acts as a **2-Layer Local Privacy Firewall + Cloud Reasoning Engine**
 ### How we built it
 Built with **React 19, TypeScript (strict), Tailwind CSS v4, Vite Dual-Build, `pdfjs-dist`, Lucide React, Vitest, and Playwright**, integrated deeply across the Firebase platform:
 
-- **Firebase AI Logic (`firebase/ai`)**: Exclusively uses `getAI(app, { backend: new GoogleAIBackend() })`, `getGenerativeModel()`, `InferenceMode` (`ONLY_ON_DEVICE`, `PREFER_ON_DEVICE`, `PREFER_IN_CLOUD`), `InferenceSource`, structured `Schema`, and `generateContentStream()` with true TTFT measurement.
+- **Firebase AI Logic (`firebase/ai`)**: Exclusively uses `getAI(app, { backend: new GoogleAIBackend() })`, `getGenerativeModel()`, `InferenceMode` (`ONLY_ON_DEVICE`, `PREFER_ON_DEVICE`, `PREFER_IN_CLOUD`), `InferenceSource` (`ON_DEVICE` vs `IN_CLOUD` live executed-engine telemetry), Chrome 158+ `onDeviceParams.createOptions` language attestation (`expectedInputs` & `expectedOutputs`), `initializeDeviceModel()` 1-click warmup, structured `Schema`, and `generateContentStream()` with true TTFT measurement.
+- **Chrome 158+ Built-In AI Flags:** `chrome://flags/#prompt-api` → `Enabled` and `chrome://flags/#prompt-api-multimodal-input` → `Enabled` *(legacy Chrome 138–155: `#prompt-api-for-gemini-nano` & `#optimization-guide-on-device-model`)*.
 - **Firebase App Check (`firebase/app-check`)**: Production `*.web.app` deployments enforce `ReCaptchaEnterpriseProvider` with zero debug tokens baked into `dist-web/`; local dev and `chrome-extension://` support `FIREBASE_APPCHECK_DEBUG_TOKEN`.
 - **Firebase Remote Config (`firebase/remote-config`)**: Governs `privacy_mode` (`strict` vs. `balanced`), `max_local_chars` (`3500`), and `cloud_synthesis_model` (`gemini-3.5-flash-lite` with automatic 404 fallback).
 - **Firebase Anonymous Auth (`firebase/auth`)**: Ephemeral session identity via `signInAnonymously()` so compliance receipts are user-scoped without storing user PII.

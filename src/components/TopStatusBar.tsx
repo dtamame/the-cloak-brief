@@ -7,12 +7,16 @@ import {
   Lock,
   Settings2,
   SlidersHorizontal,
+  Download,
+  Loader2,
 } from 'lucide-react';
-import type { FirebaseStatus, PrivacyMode } from '../lib/types';
+import type { FirebaseStatus, NanoReadinessState, PrivacyMode } from '../lib/types';
 
 interface TopStatusBarProps {
   isExtension: boolean;
   firebaseStatus: FirebaseStatus;
+  nanoReadiness: NanoReadinessState;
+  onWarmUpNano: () => void;
   privacyMode: PrivacyMode;
   onPrivacyModeChange: (mode: PrivacyMode) => void;
   offlineSimulated: boolean;
@@ -23,12 +27,29 @@ interface TopStatusBarProps {
 export function TopStatusBar({
   isExtension,
   firebaseStatus,
+  nanoReadiness,
+  onWarmUpNano,
   privacyMode,
   onPrivacyModeChange,
   offlineSimulated,
   onToggleOffline,
   onOpenConfigModal,
 }: TopStatusBarProps) {
+  const showWarmUp =
+    !offlineSimulated &&
+    (nanoReadiness.status === 'downloadable' ||
+      nanoReadiness.status === 'downloading' ||
+      nanoReadiness.isWarmingUp);
+
+  const nanoLabel =
+    nanoReadiness.status === 'available'
+      ? 'Nano 4: Ready'
+      : nanoReadiness.status === 'downloading' || nanoReadiness.isWarmingUp
+        ? `Nano 4: ${nanoReadiness.downloadProgress ?? 0}%`
+        : nanoReadiness.status === 'downloadable'
+          ? 'Nano 4: Downloadable'
+          : 'Nano 4: Cloud Fallback';
+
   return (
     <header className="border-b border-slate-800/90 bg-slate-950/95 px-3.5 py-2.5 backdrop-blur-md">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -52,16 +73,18 @@ export function TopStatusBar({
                 {isExtension ? 'MV3 SidePanel' : 'Web Playground'}
               </span>
               <span
+                title="Chrome 158+: Enable chrome://flags/#prompt-api and #prompt-api-multimodal-input (Chrome 138–155 legacy: #prompt-api-for-gemini-nano & #optimization-guide-on-device-model)"
                 className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono ${
-                  offlineSimulated
-                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
-                    : firebaseStatus.initialized
-                      ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
-                      : 'border-slate-700 bg-slate-900 text-slate-400'
+                  nanoReadiness.status === 'available'
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    : nanoReadiness.status === 'downloadable' ||
+                        nanoReadiness.status === 'downloading'
+                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                      : 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300'
                 }`}
               >
                 <Cpu className="h-2.5 w-2.5" />
-                Gemini Nano 4
+                {nanoLabel}
               </span>
               <span
                 className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono ${
@@ -79,8 +102,35 @@ export function TopStatusBar({
           </div>
         </div>
 
-        {/* Controls: Privacy Mode + Offline Switch + Config */}
+        {/* Controls: Warm Up Nano + Privacy Mode + Offline Switch + Config */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {showWarmUp && (
+            <button
+              type="button"
+              onClick={onWarmUpNano}
+              disabled={nanoReadiness.isWarmingUp}
+              title="Trigger Chrome Built-in Gemini Nano 4 weight download via firebase/ai initializeDeviceModel(); PREFER_ON_DEVICE automatically falls back to Gemini Cloud while downloading."
+              className="relative inline-flex items-center gap-1.5 overflow-hidden rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-80"
+            >
+              {nanoReadiness.downloadProgress !== null && (
+                <span
+                  className="pointer-events-none absolute inset-y-0 left-0 bg-emerald-500/25 transition-all duration-300"
+                  style={{ width: `${nanoReadiness.downloadProgress}%` }}
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center gap-1">
+                {nanoReadiness.isWarmingUp || nanoReadiness.status === 'downloading' ? (
+                  <Loader2 className="h-3 w-3 animate-spin text-emerald-300" />
+                ) : (
+                  <Download className="h-3 w-3 text-amber-300" />
+                )}
+                {nanoReadiness.isWarmingUp || nanoReadiness.status === 'downloading'
+                  ? `Warming Up Nano 4 (${nanoReadiness.downloadProgress ?? 0}%)`
+                  : 'Warm Up On-Device Nano 4'}
+              </span>
+            </button>
+          )}
+
           {/* Remote Config Privacy Mode Selector */}
           <div
             className="flex items-center rounded-lg border border-slate-800 bg-slate-900/90 p-0.5 text-[10px]"

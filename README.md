@@ -100,11 +100,14 @@ CloakBrief is built exclusively on the official Firebase web SDK (zero legacy `f
 1. Download `cloak-brief-mv3-extension.zip` from the Web Playground header (or run `npm run build` locally and use `dist-ext/`).
 2. Open Chrome -> `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the unzipped folder (`dist-ext/`).
 3. Click the **CloakBrief** shield icon to open the native SidePanel on up to 10 live browser tabs.
-4. *(Enable Hardware Gemini Nano 4 in Chrome)* Navigate to `chrome://flags` and enable:
-   - `#optimization-guide-on-device-model` -> **Enabled BypassPerfRequirement**
-   - `#prompt-api-for-gemini-nano` -> **Enabled**
-   - `#prompt-api-for-gemini-nano-multimodal-input` -> **Enabled** *(optional)*
-   - Restart Chrome and verify `Ready` status at `chrome://on-device-internals`.
+4. *(Enable Hardware Gemini Nano 4 in Chrome)* Navigate to `chrome://flags`:
+   - **Chrome 158+ (Recommended):**
+     - `chrome://flags/#prompt-api` -> **Enabled**
+     - `chrome://flags/#prompt-api-multimodal-input` -> **Enabled**
+   - **Legacy Chrome 138–155 (Backwards Compatibility):**
+     - `chrome://flags/#prompt-api-for-gemini-nano` -> **Enabled**
+     - `chrome://flags/#optimization-guide-on-device-model` -> **Enabled BypassPerfRequirement**
+   - Restart Chrome, verify status at `chrome://on-device-internals`, or click **"Warm Up On-Device Nano 4"** in the CloakBrief header to trigger the weight download with live progress (`0% -> 100%`) while `PREFER_ON_DEVICE` seamlessly covers you via cloud fallback.
 
 ---
 
