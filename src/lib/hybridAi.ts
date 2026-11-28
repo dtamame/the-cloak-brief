@@ -4,7 +4,11 @@ import {
   InferenceSource,
   type HybridParams,
 } from 'firebase/ai';
-import { getFirebaseAI } from './firebase';
+import {
+  formatFirebaseRuntimeError,
+  getFirebaseAI,
+  SDK_DEFAULT_CLOUD_MODEL,
+} from './firebase';
 import { runLayer1Firewall } from './layer1Firewall';
 import { VaultAdapter } from './vault';
 import type {
@@ -39,6 +43,7 @@ export interface SemanticPassResult {
   redactedCount: number;
   route: InferenceRoute;
   chunksProcessed: number;
+  runtimeWarning?: string | null;
 }
 
 export interface SynthesisOptions {
@@ -56,6 +61,7 @@ export interface SynthesisResult {
   ttftMs: number;
   route: InferenceRoute;
   modelName: string;
+  runtimeWarning?: string | null;
 }
 
 export interface HybridPipelineOptions {
@@ -214,6 +220,11 @@ function applyEntitiesToText(
   return { sanitizedText: working, count };
 }
 
+function isModelNotFoundError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err ?? '').toLowerCase();
+  return msg.includes('404') || msg.includes('not found') || msg.includes('is not supported');
+}
+
 /**
  * Layer 2 Semantic Firewall Pass (firebase/ai):
  * Prompts Gemini Nano 4 via `InferenceMode.ONLY_ON_DEVICE` (strict) or
@@ -234,9 +245,10 @@ export async function runSemanticFirewallPass(
   let totalRedacted = 0;
   let ttftMs = 0;
   let route: InferenceRoute = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+  let runtimeWarning: string | null = null;
 
   if (ai && !offlineSimulated) {
-    const hybridParams: HybridParams = {
+    const buildHybridParams = (cloudModelName: string): HybridParams => ({
       mode:
         privacyMode === 'strict'
           ? InferenceMode.ONLY_ON_DEVICE
@@ -247,13 +259,12 @@ export async function runSemanticFirewallPass(
         },
       },
       inCloudParams: {
-        model: remoteConfig.cloud_synthesis_model,
+        model: cloudModelName,
       },
-    };
+    });
 
-    try {
-      const semanticModel = getGenerativeModel(ai, hybridParams);
-
+    const runWithModel = async (cloudModelName: string) => {
+      const semanticModel = getGenerativeModel(ai, buildHybridParams(cloudModelName));
       for (const chunk of chunks) {
         const chunkStart = performance.now();
         const prompt = [
@@ -278,8 +289,26 @@ export async function runSemanticFirewallPass(
         workingText = applied.sanitizedText;
         totalRedacted += applied.count;
       }
-    } catch {
-      route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+    };
+
+    try {
+      await runWithModel(remoteConfig.cloud_synthesis_model || SDK_DEFAULT_CLOUD_MODEL);
+    } catch (err: unknown) {
+      if (
+        isModelNotFoundError(err) &&
+        remoteConfig.cloud_synthesis_model !== SDK_DEFAULT_CLOUD_MODEL
+      ) {
+        try {
+          await runWithModel(SDK_DEFAULT_CLOUD_MODEL);
+          runtimeWarning = formatFirebaseRuntimeError(err);
+        } catch (retryErr: unknown) {
+          route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+          runtimeWarning = formatFirebaseRuntimeError(retryErr);
+        }
+      } else {
+        route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+        runtimeWarning = formatFirebaseRuntimeError(err);
+      }
     }
   }
 
@@ -301,6 +330,7 @@ export async function runSemanticFirewallPass(
     redactedCount: totalRedacted,
     route,
     chunksProcessed: chunks.length,
+    runtimeWarning,
   };
 }
 
@@ -442,13 +472,14 @@ export async function runExecutiveSynthesis(
   let modelName = offlineSimulated
     ? 'Offline Local Synthesizer'
     : `${remoteConfig.cloud_synthesis_model} (Local Demo)`;
+  let runtimeWarning: string | null = null;
 
   if (ai && !offlineSimulated && privacyMode !== 'strict') {
-    try {
+    const callCloudSynthesis = async (targetModel: string) => {
       const cloudModel = getGenerativeModel(ai, {
         mode: InferenceMode.PREFER_IN_CLOUD,
         inCloudParams: {
-          model: remoteConfig.cloud_synthesis_model,
+          model: targetModel,
         },
         onDeviceParams: {
           createOptions: {
@@ -464,10 +495,27 @@ export async function runExecutiveSynthesis(
           ? 'LOCAL_NANO'
           : 'CLOUD_GEMINI';
       modelName =
-        route === 'LOCAL_NANO' ? 'Gemini Nano 4 (On-Device)' : remoteConfig.cloud_synthesis_model;
-    } catch {
-      sanitizedBrief = buildLocalFallbackExecutiveBrief(sanitizedDocs, vault);
-      route = 'DETERMINISTIC_L1';
+        route === 'LOCAL_NANO' ? 'Gemini Nano 4 (On-Device)' : targetModel;
+    };
+
+    const preferredModel = remoteConfig.cloud_synthesis_model || SDK_DEFAULT_CLOUD_MODEL;
+    try {
+      await callCloudSynthesis(preferredModel);
+    } catch (err: unknown) {
+      if (isModelNotFoundError(err) && preferredModel !== SDK_DEFAULT_CLOUD_MODEL) {
+        try {
+          await callCloudSynthesis(SDK_DEFAULT_CLOUD_MODEL);
+          runtimeWarning = formatFirebaseRuntimeError(err);
+        } catch (retryErr: unknown) {
+          sanitizedBrief = buildLocalFallbackExecutiveBrief(sanitizedDocs, vault);
+          route = 'DETERMINISTIC_L1';
+          runtimeWarning = formatFirebaseRuntimeError(retryErr);
+        }
+      } else {
+        sanitizedBrief = buildLocalFallbackExecutiveBrief(sanitizedDocs, vault);
+        route = 'DETERMINISTIC_L1';
+        runtimeWarning = formatFirebaseRuntimeError(err);
+      }
     }
   } else if (ai && (offlineSimulated || privacyMode === 'strict')) {
     // Attempt graceful local-only fallback via ONLY_ON_DEVICE before cached local synthesis
@@ -485,12 +533,15 @@ export async function runExecutiveSynthesis(
       sanitizedBrief = result.response.text().trim();
       route = offlineSimulated ? 'OFFLINE_LOCAL' : 'LOCAL_NANO';
       modelName = 'Gemini Nano 4 (ONLY_ON_DEVICE)';
-    } catch {
+    } catch (err: unknown) {
       sanitizedBrief = buildLocalFallbackExecutiveBrief(sanitizedDocs, vault);
       route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
       modelName = offlineSimulated
         ? 'Offline Local Fallback'
         : 'Gemini Nano 4 (Strict Local Fallback)';
+      if (!offlineSimulated) {
+        runtimeWarning = formatFirebaseRuntimeError(err);
+      }
     }
   } else {
     sanitizedBrief = buildLocalFallbackExecutiveBrief(sanitizedDocs, vault);
@@ -508,6 +559,7 @@ export async function runExecutiveSynthesis(
     ttftMs,
     route,
     modelName,
+    runtimeWarning,
   };
 }
 
@@ -549,6 +601,7 @@ export async function runHybridAuditPipeline(
   let totalL2Ms = 0;
   let totalL2Count = 0;
   let aggregateL2Route: InferenceRoute = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+  let firstRuntimeWarning: string | null = null;
 
   for (const doc of selectedSources) {
     const tabStart = performance.now();
@@ -575,6 +628,10 @@ export async function runHybridAuditPipeline(
       remoteConfig,
       vault,
     });
+
+    if (l2.runtimeWarning && !firstRuntimeWarning) {
+      firstRuntimeWarning = l2.runtimeWarning;
+    }
 
     totalL2Ms += l2.durationMs;
     totalL2Count += l2.redactedCount;
@@ -656,5 +713,6 @@ export async function runHybridAuditPipeline(
     offlineSimulated,
     privacyMode,
     neutralizedPercent,
+    runtimeWarning: synthesis.runtimeWarning ?? firstRuntimeWarning,
   };
 }

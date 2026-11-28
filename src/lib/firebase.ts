@@ -18,14 +18,32 @@ import type { FirebaseRuntimeConfig, FirebaseStatus, PrivacyMode, RemoteConfigVa
 
 const SESSION_CONFIG_KEY = 'cloakbrief_runtime_firebase_config';
 
+export const SDK_DEFAULT_CLOUD_MODEL = 'gemini-3.5-flash-lite';
+
 export const DEFAULT_REMOTE_CONFIG: RemoteConfigValues = {
   privacy_mode: 'balanced',
   max_local_chars: 3500,
-  cloud_synthesis_model: 'gemini-3.8-flash',
+  cloud_synthesis_model: SDK_DEFAULT_CLOUD_MODEL,
 };
 
 interface AppCheckDebugGlobal {
   FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean | string;
+}
+
+/**
+ * Formats Firebase AI Logic / App Check errors into actionable UI diagnostics.
+ */
+export function formatFirebaseRuntimeError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? 'Unknown Firebase error');
+  const lower = raw.toLowerCase();
+
+  if (lower.includes('403') || lower.includes('app check') || lower.includes('appcheck') || lower.includes('attestation')) {
+    return `Firebase App Check / 403 Error: ${raw}. Register the FIREBASE_APPCHECK_DEBUG_TOKEN printed in DevTools Console under Firebase Console → App Check → Apps → Manage debug tokens.`;
+  }
+  if (lower.includes('404') || lower.includes('not found')) {
+    return `Firebase AI Model 404: ${raw}. Automatically retried with SDK default (${SDK_DEFAULT_CLOUD_MODEL}).`;
+  }
+  return `Firebase AI Logic runtime notice: ${raw}`;
 }
 
 let activeApp: FirebaseApp | null = null;
@@ -190,14 +208,17 @@ export async function initializeFirebaseServices(): Promise<{
     activeAI = getAI(activeApp, { backend: new GoogleAIBackend() });
 
     // 2. App Check (Enterprise/V3 on web + Debug Token on extension/localhost)
+    // IMPORTANT: Always assign self.FIREBASE_APPCHECK_DEBUG_TOKEN BEFORE initializeAppCheck()
     let appCheckActive = false;
-    if (typeof window !== 'undefined') {
-      const debugGlobal = globalThis as unknown as AppCheckDebugGlobal;
+    if (typeof self !== 'undefined') {
+      const debugTarget = self as unknown as AppCheckDebugGlobal;
       if (config.appCheckDebugToken) {
-        debugGlobal.FIREBASE_APPCHECK_DEBUG_TOKEN =
-          config.appCheckDebugToken === 'true' ? true : config.appCheckDebugToken;
+        debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN =
+          config.appCheckDebugToken.toLowerCase() === 'true'
+            ? true
+            : config.appCheckDebugToken;
       } else if (isLocalOrExtensionContext() && config.appCheckSiteKey) {
-        debugGlobal.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+        debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
       }
 
       if (config.appCheckSiteKey) {

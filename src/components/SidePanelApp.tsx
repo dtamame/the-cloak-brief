@@ -135,6 +135,9 @@ export function SidePanelApp({
       setAudit(result);
       setVaultEntries(result.vaultSnapshot);
       setStages(result.stages);
+      if (result.runtimeWarning) {
+        setStatusBanner(result.runtimeWarning);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Pipeline execution error';
       setStatusBanner(msg);
@@ -193,9 +196,10 @@ export function SidePanelApp({
           </div>
         )}
 
-        {statusBanner && (
+        {(statusBanner || firebaseStatus.error) && (
           <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-            {statusBanner}
+            <strong className="font-semibold text-rose-100">Diagnostics Notice: </strong>
+            {statusBanner ?? firebaseStatus.error}
           </div>
         )}
 

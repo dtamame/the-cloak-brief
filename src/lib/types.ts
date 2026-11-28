@@ -106,6 +106,7 @@ export interface AuditResult {
   offlineSimulated: boolean;
   privacyMode: PrivacyMode;
   neutralizedPercent: number;
+  runtimeWarning?: string | null;
 }
 
 export interface RemoteConfigValues {

@@ -70,7 +70,7 @@ CloakBrief is built natively on the modern Firebase web ecosystem (zero legacy `
 - **Firebase Remote Config (`firebase/remote-config`)**: Dynamically governs enterprise privacy posture with safe local defaults:
   - `privacy_mode`: `"balanced"` (`PREFER_ON_DEVICE`) or `"strict"` (`ONLY_ON_DEVICE`)
   - `max_local_chars`: `3500` (smart chunking boundary for Gemini Nano 4)
-  - `cloud_synthesis_model`: `"gemini-3.8-flash"`
+  - `cloud_synthesis_model`: `"gemini-3.5-flash-lite"` (matches `@firebase/ai` `DEFAULT_HYBRID_IN_CLOUD_MODEL` with automatic 404 fallback)
 - **Firebase Anonymous Auth (`firebase/auth`)**: Automatically authenticates ephemeral sessions via `signInAnonymously(auth)` without storing user PII.
 - **Firebase Hosting (`firebase.json`)**: Serves `dist-web/` with SPA rewrites for the instant Split-Screen Web Playground.
 
