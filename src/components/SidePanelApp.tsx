@@ -69,15 +69,15 @@ export function SidePanelApp({
   const [audit, setAudit] = useState<AuditResult | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
-  const refreshFirebase = async () => {
-    const { status, remoteConfig: fetchedRemote } = await initializeFirebaseServices();
+  const refreshFirebase = async (forceReinit = false) => {
+    const { status, remoteConfig: fetchedRemote } = await initializeFirebaseServices(forceReinit);
     setFirebaseStatus(status);
     setRemoteConfig(fetchedRemote);
     setPrivacyMode(fetchedRemote.privacy_mode);
   };
 
   useEffect(() => {
-    void refreshFirebase();
+    void refreshFirebase(false);
   }, []);
 
   const handleToggleSource = (id: string) => {
@@ -197,7 +197,10 @@ export function SidePanelApp({
         )}
 
         {(statusBanner || firebaseStatus.error) && (
-          <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+          <div
+            data-testid="diagnostics-notice"
+            className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+          >
             <strong className="font-semibold text-rose-100">Diagnostics Notice: </strong>
             {statusBanner ?? firebaseStatus.error}
           </div>
@@ -234,7 +237,7 @@ export function SidePanelApp({
         open={configModalOpen}
         firebaseStatus={firebaseStatus}
         onClose={() => setConfigModalOpen(false)}
-        onConfigUpdated={refreshFirebase}
+        onConfigUpdated={() => refreshFirebase(true)}
       />
     </div>
   );

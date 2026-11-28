@@ -52,6 +52,8 @@ let activeAppCheck: AppCheck | null = null;
 let activeRemoteConfig: RemoteConfig | null = null;
 let activeAI: AI | null = null;
 let cachedRemoteValues: RemoteConfigValues = { ...DEFAULT_REMOTE_CONFIG };
+let inFlightInit: Promise<{ status: FirebaseStatus; remoteConfig: RemoteConfigValues }> | null = null;
+let initializedSignature: string | null = null;
 
 let currentStatus: FirebaseStatus = {
   configured: false,
@@ -158,10 +160,16 @@ export function getRemoteConfigValues(): RemoteConfigValues {
   return { ...cachedRemoteValues };
 }
 
+function isProductionHostingDomain(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  return host.endsWith('.web.app') || host.endsWith('.firebaseapp.com');
+}
+
 function isLocalOrExtensionContext(): boolean {
   if (typeof window === 'undefined') return false;
   const protocol = window.location.protocol;
-  const hostname = window.location.hostname;
+  const hostname = window.location.hostname.toLowerCase();
   return (
     protocol === 'chrome-extension:' ||
     hostname === 'localhost' ||
@@ -169,132 +177,169 @@ function isLocalOrExtensionContext(): boolean {
   );
 }
 
-export async function initializeFirebaseServices(): Promise<{
+export async function initializeFirebaseServices(forceReinit = false): Promise<{
   status: FirebaseStatus;
   remoteConfig: RemoteConfigValues;
 }> {
   const { config, source } = getActiveFirebaseConfig();
+  const signature = config ? `${source}:${config.projectId}:${config.appId}:${config.apiKey}:${config.appCheckSiteKey ?? ''}:${config.appCheckDebugToken ?? ''}` : 'none';
 
-  if (!config) {
-    currentStatus = {
-      configured: false,
-      initialized: false,
-      authUid: null,
-      appCheckActive: false,
-      remoteConfigLoaded: false,
-      source: 'none',
-      error: null,
-    };
+  if (!forceReinit && inFlightInit && initializedSignature === signature) {
+    return inFlightInit;
+  }
+  if (!forceReinit && currentStatus.initialized && initializedSignature === signature) {
     return { status: getFirebaseStatus(), remoteConfig: getRemoteConfigValues() };
   }
 
+  initializedSignature = signature;
+
+  const task = (async () => {
+    if (!config) {
+      currentStatus = {
+        configured: false,
+        initialized: false,
+        authUid: null,
+        appCheckActive: false,
+        remoteConfigLoaded: false,
+        source: 'none',
+        error: null,
+      };
+      return { status: getFirebaseStatus(), remoteConfig: getRemoteConfigValues() };
+    }
+
+    try {
+      // Re-initialize cleanly only if config changed or forceReinit requested
+      const existing = getApps();
+      if (existing.length > 0) {
+        await Promise.all(existing.map((appInstance) => deleteApp(appInstance)));
+      }
+
+      activeApp = initializeApp({
+        apiKey: config.apiKey,
+        authDomain: config.authDomain,
+        projectId: config.projectId,
+        storageBucket: config.storageBucket,
+        messagingSenderId: config.messagingSenderId,
+        appId: config.appId,
+      });
+
+      // 1. App Check FIRST (Enterprise/V3 on web + Debug Token ONLY on dev/localhost/chrome-extension://)
+      // Production *.web.app / *.firebaseapp.com domains NEVER activate a debug token.
+      let appCheckActive = false;
+      if (typeof self !== 'undefined') {
+        const debugTarget = self as unknown as AppCheckDebugGlobal;
+        const isProdHosting = isProductionHostingDomain();
+        const isExtensionProto =
+          typeof window !== 'undefined' && window.location.protocol === 'chrome-extension:';
+        const allowDebugToken = !isProdHosting && (import.meta.env.DEV || isLocalOrExtensionContext());
+
+        if (allowDebugToken) {
+          if (isExtensionProto) {
+            debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN =
+              source === 'session' && config.appCheckDebugToken
+                ? config.appCheckDebugToken.toLowerCase() === 'true'
+                  ? true
+                  : config.appCheckDebugToken
+                : true;
+          } else if (config.appCheckDebugToken) {
+            debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN =
+              config.appCheckDebugToken.toLowerCase() === 'true'
+                ? true
+                : config.appCheckDebugToken;
+          } else if (config.appCheckSiteKey) {
+            debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+          }
+        } else {
+          delete debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN;
+        }
+
+        if (config.appCheckSiteKey) {
+          const provider =
+            config.appCheckProvider === 'v3'
+              ? new ReCaptchaV3Provider(config.appCheckSiteKey)
+              : new ReCaptchaEnterpriseProvider(config.appCheckSiteKey);
+
+          activeAppCheck = initializeAppCheck(activeApp, {
+            provider,
+            isTokenAutoRefreshEnabled: true,
+          });
+          appCheckActive = Boolean(activeAppCheck);
+        }
+      }
+
+      // 2. Firebase AI Logic (official GoogleAIBackend — initialized after App Check)
+      activeAI = getAI(activeApp, { backend: new GoogleAIBackend() });
+
+      // 3. Anonymous Authentication
+      let authUid: string | null = null;
+      try {
+        activeAuth = getAuth(activeApp);
+        const cred = await signInAnonymously(activeAuth);
+        authUid = cred.user.uid;
+      } catch {
+        // Anonymous Auth may not be enabled in a user's project; keep app running safely.
+        authUid = null;
+      }
+
+      // 4. Remote Config with safe defaults
+      let remoteConfigLoaded = false;
+      try {
+        activeRemoteConfig = getRemoteConfig(activeApp);
+        activeRemoteConfig.settings.minimumFetchIntervalMillis = 60_000;
+        activeRemoteConfig.defaultConfig = {
+          privacy_mode: DEFAULT_REMOTE_CONFIG.privacy_mode,
+          max_local_chars: DEFAULT_REMOTE_CONFIG.max_local_chars,
+          cloud_synthesis_model: DEFAULT_REMOTE_CONFIG.cloud_synthesis_model,
+        };
+        await fetchAndActivate(activeRemoteConfig);
+        const rawPrivacyMode = getString(activeRemoteConfig, 'privacy_mode');
+        const privacyMode: PrivacyMode = rawPrivacyMode === 'strict' ? 'strict' : 'balanced';
+        const maxLocalChars = getNumber(activeRemoteConfig, 'max_local_chars');
+        const cloudModel = getString(activeRemoteConfig, 'cloud_synthesis_model');
+
+        cachedRemoteValues = {
+          privacy_mode: privacyMode,
+          max_local_chars: maxLocalChars > 0 ? maxLocalChars : DEFAULT_REMOTE_CONFIG.max_local_chars,
+          cloud_synthesis_model: cloudModel || DEFAULT_REMOTE_CONFIG.cloud_synthesis_model,
+        };
+        remoteConfigLoaded = true;
+      } catch {
+        cachedRemoteValues = { ...DEFAULT_REMOTE_CONFIG };
+        remoteConfigLoaded = false;
+      }
+
+      currentStatus = {
+        configured: true,
+        initialized: true,
+        authUid,
+        appCheckActive,
+        remoteConfigLoaded,
+        source,
+        error: null,
+      };
+    } catch (err: unknown) {
+      activeAI = null;
+      const message = err instanceof Error ? err.message : 'Firebase initialization failed';
+      currentStatus = {
+        configured: true,
+        initialized: false,
+        authUid: null,
+        appCheckActive: false,
+        remoteConfigLoaded: false,
+        source,
+        error: message,
+      };
+    }
+
+    return { status: getFirebaseStatus(), remoteConfig: getRemoteConfigValues() };
+  })();
+
+  inFlightInit = task;
   try {
-    // Re-initialize cleanly if config changed at runtime
-    const existing = getApps();
-    if (existing.length > 0) {
-      await Promise.all(existing.map((appInstance) => deleteApp(appInstance)));
+    return await task;
+  } finally {
+    if (inFlightInit === task) {
+      inFlightInit = null;
     }
-
-    activeApp = initializeApp({
-      apiKey: config.apiKey,
-      authDomain: config.authDomain,
-      projectId: config.projectId,
-      storageBucket: config.storageBucket,
-      messagingSenderId: config.messagingSenderId,
-      appId: config.appId,
-    });
-
-    // 1. Firebase AI Logic (official GoogleAIBackend)
-    activeAI = getAI(activeApp, { backend: new GoogleAIBackend() });
-
-    // 2. App Check (Enterprise/V3 on web + Debug Token on extension/localhost)
-    // IMPORTANT: Always assign self.FIREBASE_APPCHECK_DEBUG_TOKEN BEFORE initializeAppCheck()
-    let appCheckActive = false;
-    if (typeof self !== 'undefined') {
-      const debugTarget = self as unknown as AppCheckDebugGlobal;
-      if (config.appCheckDebugToken) {
-        debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN =
-          config.appCheckDebugToken.toLowerCase() === 'true'
-            ? true
-            : config.appCheckDebugToken;
-      } else if (isLocalOrExtensionContext() && config.appCheckSiteKey) {
-        debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
-      }
-
-      if (config.appCheckSiteKey) {
-        const provider =
-          config.appCheckProvider === 'v3'
-            ? new ReCaptchaV3Provider(config.appCheckSiteKey)
-            : new ReCaptchaEnterpriseProvider(config.appCheckSiteKey);
-
-        activeAppCheck = initializeAppCheck(activeApp, {
-          provider,
-          isTokenAutoRefreshEnabled: true,
-        });
-        appCheckActive = Boolean(activeAppCheck);
-      }
-    }
-
-    // 3. Anonymous Authentication
-    let authUid: string | null = null;
-    try {
-      activeAuth = getAuth(activeApp);
-      const cred = await signInAnonymously(activeAuth);
-      authUid = cred.user.uid;
-    } catch {
-      // Anonymous Auth may not be enabled in a user's project; keep app running safely.
-      authUid = null;
-    }
-
-    // 4. Remote Config with safe defaults
-    let remoteConfigLoaded = false;
-    try {
-      activeRemoteConfig = getRemoteConfig(activeApp);
-      activeRemoteConfig.settings.minimumFetchIntervalMillis = 60_000;
-      activeRemoteConfig.defaultConfig = {
-        privacy_mode: DEFAULT_REMOTE_CONFIG.privacy_mode,
-        max_local_chars: DEFAULT_REMOTE_CONFIG.max_local_chars,
-        cloud_synthesis_model: DEFAULT_REMOTE_CONFIG.cloud_synthesis_model,
-      };
-      await fetchAndActivate(activeRemoteConfig);
-      const rawPrivacyMode = getString(activeRemoteConfig, 'privacy_mode');
-      const privacyMode: PrivacyMode = rawPrivacyMode === 'strict' ? 'strict' : 'balanced';
-      const maxLocalChars = getNumber(activeRemoteConfig, 'max_local_chars');
-      const cloudModel = getString(activeRemoteConfig, 'cloud_synthesis_model');
-
-      cachedRemoteValues = {
-        privacy_mode: privacyMode,
-        max_local_chars: maxLocalChars > 0 ? maxLocalChars : DEFAULT_REMOTE_CONFIG.max_local_chars,
-        cloud_synthesis_model: cloudModel || DEFAULT_REMOTE_CONFIG.cloud_synthesis_model,
-      };
-      remoteConfigLoaded = true;
-    } catch {
-      cachedRemoteValues = { ...DEFAULT_REMOTE_CONFIG };
-      remoteConfigLoaded = false;
-    }
-
-    currentStatus = {
-      configured: true,
-      initialized: true,
-      authUid,
-      appCheckActive,
-      remoteConfigLoaded,
-      source,
-      error: null,
-    };
-  } catch (err: unknown) {
-    activeAI = null;
-    const message = err instanceof Error ? err.message : 'Firebase initialization failed';
-    currentStatus = {
-      configured: true,
-      initialized: false,
-      authUid: null,
-      appCheckActive: false,
-      remoteConfigLoaded: false,
-      source,
-      error: message,
-    };
   }
-
-  return { status: getFirebaseStatus(), remoteConfig: getRemoteConfigValues() };
 }
