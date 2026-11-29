@@ -9,6 +9,8 @@ import {
   SlidersHorizontal,
   Download,
   Loader2,
+  RefreshCw,
+  Shield,
 } from 'lucide-react';
 import type { FirebaseStatus, NanoReadinessState, PrivacyMode } from '../lib/types';
 
@@ -17,6 +19,8 @@ interface TopStatusBarProps {
   firebaseStatus: FirebaseStatus;
   nanoReadiness: NanoReadinessState;
   onWarmUpNano: () => void;
+  onCheckNanoStatus: () => void;
+  onToggleLocalShield: () => void;
   privacyMode: PrivacyMode;
   onPrivacyModeChange: (mode: PrivacyMode) => void;
   offlineSimulated: boolean;
@@ -29,6 +33,8 @@ export function TopStatusBar({
   firebaseStatus,
   nanoReadiness,
   onWarmUpNano,
+  onCheckNanoStatus,
+  onToggleLocalShield,
   privacyMode,
   onPrivacyModeChange,
   offlineSimulated,
@@ -44,11 +50,26 @@ export function TopStatusBar({
   const nanoLabel =
     nanoReadiness.status === 'available'
       ? 'Nano 4: Ready'
-      : nanoReadiness.status === 'downloading' || nanoReadiness.isWarmingUp
-        ? `Nano 4: ${nanoReadiness.downloadProgress ?? 0}%`
-        : nanoReadiness.status === 'downloadable'
-          ? 'Nano 4: Downloadable'
-          : 'Nano 4: Cloud Fallback';
+      : nanoReadiness.stalled
+        ? `Nano 4: Stalled (${nanoReadiness.downloadProgress ?? 0}%)`
+        : nanoReadiness.status === 'downloading' || nanoReadiness.isWarmingUp
+          ? `Nano 4: Downloading (${nanoReadiness.downloadProgress ?? 0}%)`
+          : nanoReadiness.status === 'downloadable'
+            ? 'Nano 4: Downloadable'
+            : 'Nano 4: Unavailable';
+
+  const usingLocalShield =
+    offlineSimulated ||
+    privacyMode === 'strict' ||
+    nanoReadiness.localShieldPreferred ||
+    !firebaseStatus.initialized;
+
+  const activeEngineLabel =
+    nanoReadiness.status === 'available' && !offlineSimulated && !nanoReadiness.localShieldPreferred
+      ? 'Engine: ON_DEVICE_NANO'
+      : usingLocalShield
+        ? 'Engine: LOCAL_SHIELD (0 B)'
+        : 'Engine: CLOUD_FALLBACK';
 
   return (
     <header className="border-b border-slate-800/90 bg-slate-950/95 px-3.5 py-2.5 backdrop-blur-md">
@@ -77,14 +98,28 @@ export function TopStatusBar({
                 className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono ${
                   nanoReadiness.status === 'available'
                     ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                    : nanoReadiness.status === 'downloadable' ||
+                    : nanoReadiness.stalled ||
+                        nanoReadiness.status === 'downloadable' ||
                         nanoReadiness.status === 'downloading'
                       ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
-                      : 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300'
+                      : 'border-slate-700 bg-slate-900 text-slate-400'
                 }`}
               >
                 <Cpu className="h-2.5 w-2.5" />
                 {nanoLabel}
+              </span>
+              <span
+                title="Active Layer 2 execution engine based on Chrome Nano 4 availability and privacy policy"
+                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono ${
+                  nanoReadiness.status === 'available' && !nanoReadiness.localShieldPreferred
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                    : usingLocalShield
+                      ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
+                      : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                }`}
+              >
+                <Shield className="h-2.5 w-2.5" />
+                {activeEngineLabel}
               </span>
               <span
                 className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono ${
@@ -102,14 +137,14 @@ export function TopStatusBar({
           </div>
         </div>
 
-        {/* Controls: Warm Up Nano + Privacy Mode + Offline Switch + Config */}
+        {/* Controls: Warm Up / Check Nano + Local Shield + Privacy Mode + Offline + Config */}
         <div className="flex flex-wrap items-center gap-1.5">
           {showWarmUp && (
             <button
               type="button"
               onClick={onWarmUpNano}
               disabled={nanoReadiness.isWarmingUp}
-              title="Trigger Chrome Built-in Gemini Nano 4 weight download via firebase/ai initializeDeviceModel(); PREFER_ON_DEVICE automatically falls back to Gemini Cloud while downloading."
+              title="Trigger Chrome Built-in Gemini Nano 4 weight download via firebase/ai initializeDeviceModel(); auto-detects stalls so you never hang at 0%."
               className="relative inline-flex items-center gap-1.5 overflow-hidden rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-80"
             >
               {nanoReadiness.downloadProgress !== null && (
@@ -119,15 +154,49 @@ export function TopStatusBar({
                 />
               )}
               <span className="relative z-10 inline-flex items-center gap-1">
-                {nanoReadiness.isWarmingUp || nanoReadiness.status === 'downloading' ? (
+                {nanoReadiness.isWarmingUp ? (
                   <Loader2 className="h-3 w-3 animate-spin text-emerald-300" />
                 ) : (
                   <Download className="h-3 w-3 text-amber-300" />
                 )}
-                {nanoReadiness.isWarmingUp || nanoReadiness.status === 'downloading'
-                  ? `Warming Up Nano 4 (${nanoReadiness.downloadProgress ?? 0}%)`
-                  : 'Warm Up On-Device Nano 4'}
+                {nanoReadiness.isWarmingUp
+                  ? `Warming Up (${nanoReadiness.downloadProgress ?? 0}%)`
+                  : nanoReadiness.stalled
+                    ? 'Retry Nano 4 Warmup'
+                    : 'Warm Up On-Device Nano 4'}
               </span>
+            </button>
+          )}
+
+          {/* On-Demand Check Nano Status Button */}
+          <button
+            type="button"
+            onClick={onCheckNanoStatus}
+            disabled={nanoReadiness.isChecking}
+            title="Re-check Chrome Built-in LanguageModel.availability() without reloading the page"
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[10px] font-medium text-slate-300 transition hover:border-cyan-500/50 hover:text-cyan-200 disabled:opacity-60"
+          >
+            <RefreshCw
+              className={`h-3 w-3 ${nanoReadiness.isChecking ? 'animate-spin text-cyan-400' : ''}`}
+            />
+            <span>Check Nano</span>
+          </button>
+
+          {/* Local Heuristic Shield Override Toggle (when Nano 4 isn't ready) */}
+          {nanoReadiness.status !== 'available' && !offlineSimulated && (
+            <button
+              type="button"
+              onClick={onToggleLocalShield}
+              aria-pressed={nanoReadiness.localShieldPreferred}
+              title="Force 100% local Layer 2 redaction (LOCAL_HEURISTIC_SHIELD, 0 B cloud egress) while Chrome Nano 4 is downloading or unavailable"
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
+                nanoReadiness.localShieldPreferred
+                  ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-200'
+                  : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+              }`}
+            >
+              <Shield className="h-3 w-3" />
+              <span>{nanoReadiness.localShieldPreferred ? 'Local Shield On' : 'Local Shield'}</span>
             </button>
           )}
 

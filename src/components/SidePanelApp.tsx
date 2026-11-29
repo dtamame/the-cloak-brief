@@ -94,6 +94,9 @@ export function SidePanelApp({
     status: 'unavailable',
     downloadProgress: null,
     isWarmingUp: false,
+    isChecking: false,
+    stalled: false,
+    localShieldPreferred: false,
     error: null,
   });
 
@@ -107,10 +110,27 @@ export function SidePanelApp({
     setPrivacyMode(fetchedRemote.privacy_mode);
   };
 
+  const handleCheckNanoStatus = async () => {
+    setNanoReadiness((prev) => ({ ...prev, isChecking: true, error: null }));
+    const nextStatus = await detectOnDeviceNanoAvailability();
+    setNanoReadiness((prev) => ({
+      ...prev,
+      status: nextStatus,
+      isChecking: false,
+      isWarmingUp: false,
+      stalled: nextStatus === 'downloading' && (prev.downloadProgress ?? 0) === 0 && prev.stalled,
+      downloadProgress: nextStatus === 'available' ? 100 : prev.downloadProgress,
+    }));
+  };
+
   useEffect(() => {
     void refreshFirebase(false);
     void detectOnDeviceNanoAvailability().then((status) => {
-      setNanoReadiness((prev) => ({ ...prev, status }));
+      setNanoReadiness((prev) => ({
+        ...prev,
+        status,
+        stalled: status === 'downloading',
+      }));
     });
   }, []);
 
@@ -121,30 +141,35 @@ export function SidePanelApp({
       status: 'downloading',
       downloadProgress: 0,
       isWarmingUp: true,
+      stalled: false,
       error: null,
     }));
     try {
-      const nextStatus = await warmUpOnDeviceNano(
+      const result = await warmUpOnDeviceNano(
         (percent) => {
           setNanoReadiness((prev) => ({
             ...prev,
             status: percent >= 100 ? 'available' : 'downloading',
             downloadProgress: percent,
+            stalled: false,
           }));
         },
         remoteConfig.cloud_synthesis_model
       );
-      setNanoReadiness({
-        status: nextStatus,
-        downloadProgress: nextStatus === 'available' ? 100 : null,
+      setNanoReadiness((prev) => ({
+        ...prev,
+        status: result.status,
+        downloadProgress: result.status === 'available' ? 100 : prev.downloadProgress,
         isWarmingUp: false,
+        stalled: result.stalled,
         error: null,
-      });
+      }));
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to warm up on-device Gemini Nano 4';
       setNanoReadiness((prev) => ({
         ...prev,
         isWarmingUp: false,
+        stalled: true,
         error: msg,
       }));
       setStatusBanner(msg);
@@ -232,6 +257,7 @@ export function SidePanelApp({
         sources: targetSources,
         privacyMode,
         offlineSimulated,
+        localShieldOverride: nanoReadiness.localShieldPreferred,
         remoteConfig: { ...remoteConfig, privacy_mode: privacyMode },
         vault: vaultRef.current,
         onStageUpdate: (nextStages) => {
@@ -384,6 +410,13 @@ export function SidePanelApp({
         firebaseStatus={firebaseStatus}
         nanoReadiness={nanoReadiness}
         onWarmUpNano={() => void handleWarmUpNano()}
+        onCheckNanoStatus={() => void handleCheckNanoStatus()}
+        onToggleLocalShield={() =>
+          setNanoReadiness((prev) => ({
+            ...prev,
+            localShieldPreferred: !prev.localShieldPreferred,
+          }))
+        }
         privacyMode={privacyMode}
         onPrivacyModeChange={(mode) => {
           setPrivacyMode(mode);
@@ -408,6 +441,43 @@ export function SidePanelApp({
             >
               Configure Firebase
             </button>
+          </div>
+        )}
+
+        {nanoReadiness.stalled && !offlineSimulated && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-[11px] text-cyan-100">
+            <span>
+              <strong>Chrome Nano 4 download is still at {nanoReadiness.downloadProgress ?? 0}%:</strong>{' '}
+              CloakBrief will never block. In{' '}
+              <code className="font-mono text-emerald-300">balanced (PREFER_ON_DEVICE)</code>, Layer
+              2 seamlessly routes to <code className="font-mono">CLOUD_FALLBACK · GEMINI</code>; or
+              enable <strong>Local Shield</strong> /{' '}
+              <code className="font-mono text-emerald-300">strict (ONLY_ON_DEVICE)</code> for 100%
+              local redaction with 0 B cloud egress.
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setNanoReadiness((prev) => ({
+                    ...prev,
+                    localShieldPreferred: !prev.localShieldPreferred,
+                  }))
+                }
+                className="rounded border border-cyan-400/50 bg-cyan-500/20 px-2 py-0.5 font-semibold text-cyan-100 hover:bg-cyan-500/30"
+              >
+                {nanoReadiness.localShieldPreferred
+                  ? 'Switch to Cloud Fallback'
+                  : 'Use Local Shield (0 B)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCheckNanoStatus()}
+                className="rounded border border-slate-600 bg-slate-900 px-2 py-0.5 font-medium text-slate-200 hover:border-slate-500"
+              >
+                Re-check Nano
+              </button>
+            </div>
           </div>
         )}
 

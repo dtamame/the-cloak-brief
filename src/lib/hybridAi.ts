@@ -74,17 +74,29 @@ export async function detectOnDeviceNanoAvailability(): Promise<NanoAvailability
   }
 }
 
+export interface NanoWarmUpResult {
+  status: NanoAvailability;
+  stalled: boolean;
+}
+
 /**
  * Warms up / downloads on-device Gemini Nano 4 weights through the official
- * `firebase/ai` GenerativeModel.initializeDeviceModel() API with live progress callbacks.
+ * `firebase/ai` GenerativeModel.initializeDeviceModel() API with live progress callbacks
+ * and stall protection so Chrome `downloading` (0%) never hangs the UI indefinitely.
  */
 export async function warmUpOnDeviceNano(
   onProgress?: (percent: number) => void,
-  cloudModelName: string = SDK_DEFAULT_CLOUD_MODEL
-): Promise<NanoAvailability> {
+  cloudModelName: string = SDK_DEFAULT_CLOUD_MODEL,
+  stallTimeoutMs = 12_000
+): Promise<NanoWarmUpResult> {
   const ai = getFirebaseAI();
-  if (!ai) {
-    return detectOnDeviceNanoAvailability();
+  const initialStatus = await detectOnDeviceNanoAvailability();
+  if (!ai || initialStatus === 'unavailable') {
+    return { status: initialStatus, stalled: false };
+  }
+  if (initialStatus === 'available') {
+    onProgress?.(100);
+    return { status: 'available', stalled: false };
   }
 
   const hybridModel = getGenerativeModel(ai, {
@@ -93,16 +105,55 @@ export async function warmUpOnDeviceNano(
     inCloudParams: { model: cloudModelName },
   });
 
-  await hybridModel.initializeDeviceModel((progressValue: number) => {
-    const pct =
-      progressValue <= 1
-        ? Math.max(0, Math.min(100, Math.round(progressValue * 100)))
-        : Math.max(0, Math.min(100, Math.round(progressValue)));
-    onProgress?.(pct);
-  });
+  let highestPct = 0;
+  let stallTimer: ReturnType<typeof setTimeout> | null = null;
 
-  onProgress?.(100);
-  return detectOnDeviceNanoAvailability();
+  const resetStallTimer = (resolveStall: (res: NanoWarmUpResult) => void) => {
+    if (stallTimer) clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      void detectOnDeviceNanoAvailability().then((status) => {
+        resolveStall({ status, stalled: status !== 'available' });
+      });
+    }, stallTimeoutMs);
+  };
+
+  try {
+    const outcome = await new Promise<NanoWarmUpResult>((resolve, reject) => {
+      resetStallTimer(resolve);
+
+      hybridModel
+        .initializeDeviceModel((progressValue: number) => {
+          const pct =
+            progressValue <= 1
+              ? Math.max(0, Math.min(100, Math.round(progressValue * 100)))
+              : Math.max(0, Math.min(100, Math.round(progressValue)));
+          if (pct > highestPct) {
+            highestPct = pct;
+            resetStallTimer(resolve);
+          }
+          onProgress?.(pct);
+        })
+        .then(async () => {
+          if (stallTimer) clearTimeout(stallTimer);
+          const finalStatus = await detectOnDeviceNanoAvailability();
+          if (finalStatus === 'available') {
+            onProgress?.(100);
+          }
+          resolve({
+            status: finalStatus,
+            stalled: finalStatus === 'downloading' && highestPct === 0,
+          });
+        })
+        .catch((err: unknown) => {
+          if (stallTimer) clearTimeout(stallTimer);
+          reject(err);
+        });
+    });
+
+    return outcome;
+  } finally {
+    if (stallTimer) clearTimeout(stallTimer);
+  }
 }
 
 export interface SemanticEntityMatch {
@@ -133,6 +184,7 @@ export interface SemanticPassOptions {
   sourceTabId: string;
   privacyMode: PrivacyMode;
   offlineSimulated: boolean;
+  localShieldOverride?: boolean;
   remoteConfig: RemoteConfigValues;
   vault: VaultAdapter;
 }
@@ -172,6 +224,7 @@ export interface HybridPipelineOptions {
   sources: DocumentSource[];
   privacyMode: PrivacyMode;
   offlineSimulated: boolean;
+  localShieldOverride?: boolean;
   remoteConfig: RemoteConfigValues;
   vault: VaultAdapter;
   onStageUpdate?: (stages: PipelineStageMetrics) => void;
@@ -422,12 +475,19 @@ export function cloakFollowUpPrompt(question: string, vault: VaultAdapter): stri
 export async function runSemanticFirewallPass(
   options: SemanticPassOptions
 ): Promise<SemanticPassResult> {
-  const { sanitizedL1Text, sourceTabId, privacyMode, offlineSimulated, remoteConfig, vault } =
-    options;
+  const {
+    sanitizedL1Text,
+    sourceTabId,
+    privacyMode,
+    offlineSimulated,
+    localShieldOverride = false,
+    remoteConfig,
+    vault,
+  } = options;
 
   const start = performance.now();
   const chunks = chunkTextForLocalModel(sanitizedL1Text, remoteConfig.max_local_chars);
-  const ai = offlineSimulated ? null : getFirebaseAI();
+  const ai = offlineSimulated || localShieldOverride ? null : getFirebaseAI();
 
   let workingText = sanitizedL1Text;
   let totalRedacted = 0;
@@ -437,7 +497,11 @@ export async function runSemanticFirewallPass(
   let inferenceSource: 'ON_DEVICE' | 'IN_CLOUD' | 'NONE' = 'NONE';
   let runtimeWarning: string | null = null;
 
-  if (ai && !offlineSimulated) {
+  // Avoid blocking on a stalled 0% Chrome LanguageModel download in strict ONLY_ON_DEVICE mode
+  const strictNanoReady =
+    privacyMode !== 'strict' || (await detectOnDeviceNanoAvailability()) === 'available';
+
+  if (ai && !offlineSimulated && !localShieldOverride && strictNanoReady) {
     const buildHybridParams = (cloudModelName: string): HybridParams => ({
       mode:
         privacyMode === 'strict'
@@ -759,25 +823,32 @@ export async function runExecutiveSynthesis(
       }
     }
   } else if (ai && (offlineSimulated || privacyMode === 'strict')) {
-    try {
-      const localOnlyModel = getGenerativeModel(ai, {
-        mode: InferenceMode.ONLY_ON_DEVICE,
-        onDeviceParams: CHROME_158_ON_DEVICE_PARAMS,
-      });
-      await consumeStream(
-        localOnlyModel,
-        offlineSimulated ? 'OFFLINE_LOCAL' : 'LOCAL_NANO',
-        'Gemini Nano 4 (ONLY_ON_DEVICE)'
-      );
-    } catch (err: unknown) {
+    // Only invoke ONLY_ON_DEVICE model when Chrome Nano 4 weights are actually available;
+    // otherwise skip straight to local fallback so a stalled 0% download never hangs synthesis.
+    const nanoReady = !offlineSimulated && (await detectOnDeviceNanoAvailability()) === 'available';
+    if (nanoReady) {
+      try {
+        const localOnlyModel = getGenerativeModel(ai, {
+          mode: InferenceMode.ONLY_ON_DEVICE,
+          onDeviceParams: CHROME_158_ON_DEVICE_PARAMS,
+        });
+        await consumeStream(
+          localOnlyModel,
+          'LOCAL_NANO',
+          'Gemini Nano 4 (ONLY_ON_DEVICE)'
+        );
+      } catch (err: unknown) {
+        sanitizedBrief = buildLocalFallbackExecutiveBrief(sanitizedDocs, vault);
+        route = 'DETERMINISTIC_L1';
+        modelName = 'Local Heuristic Shield (0 B egress)';
+        runtimeWarning = formatFirebaseRuntimeError(err);
+      }
+    } else {
       sanitizedBrief = buildLocalFallbackExecutiveBrief(sanitizedDocs, vault);
       route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
       modelName = offlineSimulated
         ? 'Offline Local Fallback'
-        : 'Gemini Nano 4 (Strict Local Fallback)';
-      if (!offlineSimulated) {
-        runtimeWarning = formatFirebaseRuntimeError(err);
-      }
+        : 'Local Heuristic Shield (0 B egress)';
     }
   } else {
     sanitizedBrief = buildLocalFallbackExecutiveBrief(sanitizedDocs, vault);
@@ -936,6 +1007,7 @@ export async function runHybridAuditPipeline(
     sources,
     privacyMode,
     offlineSimulated,
+    localShieldOverride = false,
     remoteConfig,
     vault,
     onStageUpdate,
@@ -1015,6 +1087,7 @@ export async function runHybridAuditPipeline(
       sourceTabId: doc.id,
       privacyMode,
       offlineSimulated,
+      localShieldOverride,
       remoteConfig,
       vault,
     });

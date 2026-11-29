@@ -76,4 +76,24 @@ describe('Hybrid AI Privacy Pipeline', () => {
     ]);
     expect(await detectOnDeviceNanoAvailability()).toBe('unavailable');
   });
+
+  it('runs 100% local Layer 2 LOCAL_HEURISTIC_SHIELD when localShieldOverride is enabled', async () => {
+    const vault = new VaultAdapter();
+    const res = await runSemanticFirewallPass({
+      sanitizedL1Text:
+        'Project Chimera audit signed by Elena Rostova (Chief Financial Officer) for Vanguard Cloud Corp.',
+      sourceTabId: 'local-shield-tab',
+      privacyMode: 'balanced',
+      offlineSimulated: false,
+      localShieldOverride: true,
+      remoteConfig: DEFAULT_REMOTE_CONFIG,
+      vault,
+    });
+
+    expect(res.executedEngine).toBe('LOCAL_HEURISTIC_SHIELD');
+    expect(res.inferenceSource).toBe('NONE');
+    expect(res.sanitizedText).not.toContain('Elena Rostova');
+    expect(res.sanitizedText).not.toContain('Vanguard Cloud Corp');
+    expect(res.sanitizedText).not.toContain('Project Chimera');
+  });
 });

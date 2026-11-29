@@ -36,6 +36,9 @@ export interface NanoReadinessState {
   status: NanoAvailability;
   downloadProgress: number | null;
   isWarmingUp: boolean;
+  isChecking: boolean;
+  stalled: boolean;
+  localShieldPreferred: boolean;
   error?: string | null;
 }
 

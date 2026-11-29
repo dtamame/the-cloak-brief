@@ -107,7 +107,13 @@ CloakBrief is built exclusively on the official Firebase web SDK (zero legacy `f
    - **Legacy Chrome 138–155 (Backwards Compatibility):**
      - `chrome://flags/#prompt-api-for-gemini-nano` -> **Enabled**
      - `chrome://flags/#optimization-guide-on-device-model` -> **Enabled BypassPerfRequirement**
-   - Restart Chrome, verify status at `chrome://on-device-internals`, or click **"Warm Up On-Device Nano 4"** in the CloakBrief header to trigger the weight download with live progress (`0% -> 100%`) while `PREFER_ON_DEVICE` seamlessly covers you via cloud fallback.
+   - Restart Chrome, verify status at `chrome://on-device-internals`, or click **"Warm Up On-Device Nano 4"** / **"Check Nano"** in the CloakBrief header to trigger or re-check `LanguageModel.availability()` without a page reload.
+
+### Built-In Model Fallback & Stalled Download Resilience
+Chrome's Optimization Guide downloads ~2 GB of Gemini Nano 4 weights in the background and can occasionally remain at `downloading` (`0%`) or `unavailable` depending on hardware/disk constraints. CloakBrief handles this cleanly without ever blocking:
+- **Stall Detection & On-Demand Status Check:** Warmup automatically detects a stalled `0%` download after 12 seconds (releasing the spinner) and exposes a **Check Nano** button to re-poll `LanguageModel.availability()` anytime without reloading.
+- **`balanced` (`PREFER_ON_DEVICE`):** Layer 1 strips secrets locally (<5ms), while Layer 2 seamlessly falls back via `firebase/ai` (`CLOUD_FALLBACK · GEMINI`) and Layer 3 streams from Gemini Cloud.
+- **`strict` (`ONLY_ON_DEVICE`) or 1-Click `Local Shield`:** Layer 1 (Regex/Entropy) + Layer 2 (`LOCAL_HEURISTIC_SHIELD`) + local synthesis run **100% inside the browser/extension with 0 bytes of cloud egress**—guaranteeing zero PII leaves the device even while Chrome's on-device weights are still downloading.
 
 ---
 
