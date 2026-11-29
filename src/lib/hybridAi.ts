@@ -436,6 +436,51 @@ function isAppCheckAuthError(err: unknown): boolean {
   );
 }
 
+const HALLUCINATED_CATEGORY_LABELS: Record<string, string> = {
+  ORG: 'the organization',
+  PERSON: 'the stakeholder',
+  CODENAME: 'the project',
+  API_KEY: 'the API credential',
+  JWT: 'the authentication token',
+  SECRET: 'the secret credential',
+  EMAIL: 'the contact email',
+  PHONE: 'the phone number',
+  IP: 'the internal host',
+  FIN_ID: 'the financial identifier',
+  METRIC: 'the financial metric',
+};
+
+/**
+ * Post-processing guard: strips or replaces any `[CATEGORY_N]` placeholder token
+ * fabricated by an LLM that does not actually exist in the active VaultAdapter,
+ * ensuring broken raw brackets never appear in rendered briefs or Q&A answers.
+ */
+export function stripHallucinatedPlaceholders(
+  markdown: string,
+  vault: VaultAdapter
+): string {
+  return markdown.replace(/\[([A-Z_]+)_\d+\]/g, (fullMatch, rawCategory: string) => {
+    if (vault.getEntry(fullMatch)) {
+      return fullMatch;
+    }
+    return HALLUCINATED_CATEGORY_LABELS[rawCategory] ?? 'the referenced entity';
+  });
+}
+
+function buildValidPlaceholderInstruction(vault: VaultAdapter): string {
+  const validTokens = vault.getAllEntries().map((e) => e.placeholder);
+  if (validTokens.length === 0) {
+    return [
+      'VALID PLACEHOLDERS IN INPUT: NONE.',
+      'CRITICAL RULE: There are ZERO redacted placeholder tokens in the input. NEVER invent, fabricate, or output ANY bracketed placeholder tokens (such as [ORG_1], [PERSON_1], [CODENAME_1], or [API_KEY_1]).',
+    ].join('\n');
+  }
+
+  return [
+    `VALID PLACEHOLDERS IN INPUT: ${validTokens.join(', ')}.`,
+    'CRITICAL RULE: Preserve ONLY placeholders from the valid list above that literally appear in the input so the client browser can rehydrate them locally. NEVER invent, fabricate, or output any [CATEGORY_N] bracket token that is not in the valid list above.',
+  ].join('\n');
+}
 function replaceKnownVaultEntities(raw: string, vault: VaultAdapter): string {
   let out = raw;
   const sorted = [...vault.getAllEntries()].sort(
@@ -552,69 +597,105 @@ export async function runSemanticFirewallPass(
     const strictNanoReady = privacyMode !== 'strict' || nanoStatus === 'available';
 
     if (ai && !offlineSimulated && !localShieldOverride && strictNanoReady) {
-    const buildHybridParams = (cloudModelName: string): HybridParams => ({
-      mode:
-        privacyMode === 'strict'
-          ? InferenceMode.ONLY_ON_DEVICE
-          : InferenceMode.PREFER_ON_DEVICE,
-      onDeviceParams: CHROME_158_ON_DEVICE_PARAMS,
-      inCloudParams: {
-        model: cloudModelName,
-        generationConfig: {
-          responseMimeType: 'application/json',
-          responseSchema: SEMANTIC_ENTITY_SCHEMA,
+      const buildHybridParams = (
+        cloudModelName: string,
+        forceCloudOnly = false
+      ): HybridParams => ({
+        mode: forceCloudOnly
+          ? InferenceMode.ONLY_IN_CLOUD
+          : privacyMode === 'strict'
+            ? InferenceMode.ONLY_ON_DEVICE
+            : InferenceMode.PREFER_ON_DEVICE,
+        onDeviceParams: CHROME_158_ON_DEVICE_PARAMS,
+        inCloudParams: {
+          model: cloudModelName,
+          generationConfig: {
+            responseMimeType: 'application/json',
+            responseSchema: SEMANTIC_ENTITY_SCHEMA,
+          },
         },
-      },
-    });
+      });
 
-    const runWithModel = async (cloudModelName: string) => {
-      const semanticModel = getGenerativeModel(ai, buildHybridParams(cloudModelName));
-      for (const chunk of chunks) {
-        const chunkStart = performance.now();
-        const prompt = [
-          'Extract contextual sensitive entities NOT already replaced by [PLACEHOLDER_N].',
-          'Categories: PERSON, ORG, CODENAME, METRIC.',
-          'Return ONLY a JSON array of {"value","category"} objects.',
-          '---',
-          chunk,
-        ].join('\n');
+      const runWithModel = async (cloudModelName: string, forceCloudOnly = false) => {
+        const semanticModel = getGenerativeModel(
+          ai,
+          buildHybridParams(cloudModelName, forceCloudOnly)
+        );
+        for (const chunk of chunks) {
+          const chunkStart = performance.now();
+          const prompt = [
+            'Extract contextual sensitive entities NOT already replaced by [PLACEHOLDER_N].',
+            'Categories: PERSON, ORG, CODENAME, METRIC.',
+            'Return ONLY a JSON array of {"value","category"} objects.',
+            '---',
+            chunk,
+          ].join('\n');
 
-        const result = await semanticModel.generateContent(prompt);
-        if (ttftMs === 0) {
-          ttftMs = Math.max(1, Math.round(performance.now() - chunkStart));
+          const result = await semanticModel.generateContent(prompt);
+          if (ttftMs === 0) {
+            ttftMs = Math.max(1, Math.round(performance.now() - chunkStart));
+          }
+
+          const source = result.response.inferenceSource;
+          if (source === InferenceSource.ON_DEVICE) {
+            route = 'LOCAL_NANO';
+            executedEngine = 'ON_DEVICE_NANO';
+            inferenceSource = 'ON_DEVICE';
+          } else {
+            route = 'CLOUD_GEMINI';
+            executedEngine = 'CLOUD_FALLBACK_GEMINI';
+            inferenceSource = 'IN_CLOUD';
+          }
+
+          const aiEntities = parseSemanticEntitiesJson(result.response.text());
+          const applied = applyEntitiesToText(workingText, aiEntities, vault, sourceTabId);
+          workingText = applied.sanitizedText;
+          totalRedacted += applied.count;
         }
+      };
 
-        const source = result.response.inferenceSource;
-        if (source === InferenceSource.ON_DEVICE) {
-          route = 'LOCAL_NANO';
-          executedEngine = 'ON_DEVICE_NANO';
-          inferenceSource = 'ON_DEVICE';
-        } else {
-          route = 'CLOUD_GEMINI';
-          executedEngine = 'CLOUD_FALLBACK_GEMINI';
-          inferenceSource = 'IN_CLOUD';
-        }
+      const preferredModel = remoteConfig.cloud_synthesis_model || SDK_DEFAULT_CLOUD_MODEL;
 
-        const aiEntities = parseSemanticEntitiesJson(result.response.text());
-        const applied = applyEntitiesToText(workingText, aiEntities, vault, sourceTabId);
-        workingText = applied.sanitizedText;
-        totalRedacted += applied.count;
-      }
-    };
-
-    try {
-      await runWithModel(remoteConfig.cloud_synthesis_model || SDK_DEFAULT_CLOUD_MODEL);
-    } catch (err: unknown) {
-      if (isAppCheckAuthError(err)) {
-        const refreshed = await refreshAppCheckTokenOnAuthError();
-        if (refreshed) {
+      try {
+        await runWithModel(preferredModel, false);
+      } catch (err: unknown) {
+        if (isAppCheckAuthError(err)) {
+          const refreshed = await refreshAppCheckTokenOnAuthError();
+          if (refreshed) {
+            try {
+              await runWithModel(preferredModel, false);
+            } catch (retryErr: unknown) {
+              route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+              executedEngine = 'LOCAL_HEURISTIC_SHIELD';
+              inferenceSource = 'NONE';
+              runtimeWarning = formatFirebaseRuntimeError(retryErr);
+            }
+          } else {
+            route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+            executedEngine = 'LOCAL_HEURISTIC_SHIELD';
+            inferenceSource = 'NONE';
+            runtimeWarning = formatFirebaseRuntimeError(err);
+          }
+        } else if (isModelNotFoundError(err) && preferredModel !== SDK_DEFAULT_CLOUD_MODEL) {
           try {
-            await runWithModel(remoteConfig.cloud_synthesis_model || SDK_DEFAULT_CLOUD_MODEL);
+            await runWithModel(SDK_DEFAULT_CLOUD_MODEL, false);
+            runtimeWarning = formatFirebaseRuntimeError(err);
           } catch (retryErr: unknown) {
             route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
             executedEngine = 'LOCAL_HEURISTIC_SHIELD';
             inferenceSource = 'NONE';
             runtimeWarning = formatFirebaseRuntimeError(retryErr);
+          }
+        } else if (privacyMode === 'balanced') {
+          // If Chrome's built-in adapter errored in PREFER_ON_DEVICE (e.g. stalled 0% download),
+          // cleanly fall back to ONLY_IN_CLOUD on the Layer-1-scrubbed text.
+          try {
+            await runWithModel(preferredModel, true);
+          } catch (cloudRetryErr: unknown) {
+            route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+            executedEngine = 'LOCAL_HEURISTIC_SHIELD';
+            inferenceSource = 'NONE';
+            runtimeWarning = formatFirebaseRuntimeError(cloudRetryErr);
           }
         } else {
           route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
@@ -622,27 +703,8 @@ export async function runSemanticFirewallPass(
           inferenceSource = 'NONE';
           runtimeWarning = formatFirebaseRuntimeError(err);
         }
-      } else if (
-        isModelNotFoundError(err) &&
-        remoteConfig.cloud_synthesis_model !== SDK_DEFAULT_CLOUD_MODEL
-      ) {
-        try {
-          await runWithModel(SDK_DEFAULT_CLOUD_MODEL);
-          runtimeWarning = formatFirebaseRuntimeError(err);
-        } catch (retryErr: unknown) {
-          route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
-          executedEngine = 'LOCAL_HEURISTIC_SHIELD';
-          inferenceSource = 'NONE';
-          runtimeWarning = formatFirebaseRuntimeError(retryErr);
-        }
-      } else {
-        route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
-        executedEngine = 'LOCAL_HEURISTIC_SHIELD';
-        inferenceSource = 'NONE';
-        runtimeWarning = formatFirebaseRuntimeError(err);
       }
     }
-  }
   }
 
   // Deterministic semantic safety net ensures 100% coverage in strict/offline/demo mode
@@ -788,7 +850,7 @@ export async function runExecutiveSynthesis(
     `SYSTEM INSTRUCTION:`,
     `You are CloakBrief Cloud Synthesis Engine (${remoteConfig.cloud_synthesis_model}).`,
     `Synthesize the double-sanitized multi-tab context below into an executive Markdown brief.`,
-    `CRITICAL RULE: Preserve EVERY placeholder token (e.g. [PERSON_1], [API_KEY_1], [CODENAME_1], [METRIC_1], [ORG_1]) verbatim so the client browser can rehydrate them locally.`,
+    buildValidPlaceholderInstruction(vault),
     `Required sections: "## Executive Summary", "## Cross-Source Findings", "## Risk Matrix", and "## Recommended Actions".`,
     ``,
     `DOUBLE-SANITIZED CONTEXT (ZERO-PII VERIFIED):`,
@@ -805,6 +867,10 @@ export async function runExecutiveSynthesis(
     : `${remoteConfig.cloud_synthesis_model} (Local Demo)`;
   let runtimeWarning: string | null = null;
 
+  const emitCleanedStreamChunk = (rawAccumulated: string, measuredTtft: number) => {
+    onStreamChunk?.(stripHallucinatedPlaceholders(rawAccumulated, vault), measuredTtft);
+  };
+
   const consumeStream = async (
     model: ReturnType<typeof getGenerativeModel>,
     fallbackRoute: InferenceRoute,
@@ -819,7 +885,7 @@ export async function runExecutiveSynthesis(
           ttftMs = Math.max(1, Math.round(performance.now() - start));
         }
         accumulated += text;
-        onStreamChunk?.(accumulated, ttftMs);
+        emitCleanedStreamChunk(accumulated, ttftMs);
       }
     }
     const finalResponse = await streamResult.response;
@@ -932,13 +998,15 @@ export async function runExecutiveSynthesis(
     sanitizedBrief = buildLocalFallbackExecutiveBrief(sanitizedDocs, vault);
   }
 
+  const cleanedBrief = stripHallucinatedPlaceholders(sanitizedBrief, vault);
+
   const durationMs = Math.max(1, Number((performance.now() - start).toFixed(1)));
   if (ttftMs === 0) {
     ttftMs = Math.max(1, Math.round(durationMs * 0.5));
   }
 
   return {
-    sanitizedBrief,
+    sanitizedBrief: cleanedBrief,
     exactCloudPayload,
     durationMs,
     ttftMs,
@@ -976,7 +1044,7 @@ export async function runProtectedFollowUp(
   const followUpPrompt = [
     `You are CloakBrief Protected Follow-Up Analyst.`,
     `Answer the user's cloaked question concisely in Markdown using ONLY the double-sanitized context and brief below.`,
-    `CRITICAL RULE: Preserve EVERY placeholder token ([PERSON_1], [ORG_1], [METRIC_1], etc.) verbatim.`,
+    buildValidPlaceholderInstruction(vault),
     ``,
     `PREVIOUS SANITIZED BRIEF:`,
     sanitizedBrief,
@@ -1079,13 +1147,14 @@ export async function runProtectedFollowUp(
     onStreamChunk?.(sanitizedAnswer, ttftMs);
   }
 
+  const cleanedAnswer = stripHallucinatedPlaceholders(sanitizedAnswer, vault);
   const totalMs = Math.max(1, Math.round(performance.now() - start));
-  const rehydratedAnswer = vault.rehydrateText(sanitizedAnswer).rehydratedMarkdown;
+  const rehydratedAnswer = vault.rehydrateText(cleanedAnswer).rehydratedMarkdown;
 
   return {
     originalQuestion: question,
     cloakedQuestion,
-    sanitizedAnswer,
+    sanitizedAnswer: cleanedAnswer,
     rehydratedAnswer,
     route,
     ttftMs,
@@ -1112,6 +1181,9 @@ export async function runHybridAuditPipeline(
     onStreamChunk,
   } = options;
   const selectedSources = sources.filter((s) => s.selected).slice(0, 10);
+  if (selectedSources.length === 0) {
+    throw new Error('Select at least 1 source tab, PDF, or screenshot before running an audit.');
+  }
 
   vault.clearVault();
 

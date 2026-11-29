@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SidePanelApp } from './components/SidePanelApp';
 import { WebPlaygroundShell } from './components/WebPlaygroundShell';
 import { PROJECT_CHIMERA_SAMPLES } from './data/sampleDocs';
@@ -11,12 +11,13 @@ export function App() {
     new URLSearchParams(window.location.search).get('view') === 'sidepanel';
   const isExtension = isChromeExtensionContext() || forceSidePanel;
   const [sources, setSources] = useState<DocumentSource[]>(PROJECT_CHIMERA_SAMPLES);
+  const judgeDemoLockedRef = useRef(false);
 
   useEffect(() => {
     if (!isChromeExtensionContext()) return;
     let active = true;
     void ingestSelectableTabs(PROJECT_CHIMERA_SAMPLES, 10).then((tabs) => {
-      if (active && tabs.length > 0) {
+      if (active && !judgeDemoLockedRef.current && tabs.length > 0) {
         setSources(tabs);
       }
     });
@@ -25,6 +26,14 @@ export function App() {
     };
   }, []);
 
+  const handleLockJudgeDemo = () => {
+    judgeDemoLockedRef.current = true;
+  };
+
+  const handleUnlockJudgeDemo = () => {
+    judgeDemoLockedRef.current = false;
+  };
+
   if (isExtension) {
     return (
       <div className="h-screen w-full overflow-hidden">
@@ -32,6 +41,8 @@ export function App() {
           isExtension={true}
           sources={sources}
           onSourcesChange={setSources}
+          onLockJudgeDemo={handleLockJudgeDemo}
+          onUnlockJudgeDemo={handleUnlockJudgeDemo}
         />
       </div>
     );

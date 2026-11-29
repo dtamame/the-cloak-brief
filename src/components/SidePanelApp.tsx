@@ -30,6 +30,7 @@ import {
 import { extractPdfTextLocally } from '../lib/pdfExtractor';
 import { fileToImageSourceData } from '../lib/imageExtractor';
 import { ingestSelectableTabs } from '../lib/tabExtractor';
+import { PROJECT_CHIMERA_SAMPLES } from '../data/sampleDocs';
 import { VaultAdapter } from '../lib/vault';
 import type {
   AuditResult,
@@ -49,6 +50,8 @@ interface SidePanelAppProps {
   isExtension: boolean;
   sources: DocumentSource[];
   onSourcesChange: (updater: (prev: DocumentSource[]) => DocumentSource[]) => void;
+  onLockJudgeDemo?: () => void;
+  onUnlockJudgeDemo?: () => void;
 }
 
 const INITIAL_STAGES: PipelineStageMetrics = {
@@ -75,6 +78,8 @@ export function SidePanelApp({
   isExtension,
   sources,
   onSourcesChange,
+  onLockJudgeDemo,
+  onUnlockJudgeDemo,
 }: SidePanelAppProps) {
   const vaultRef = useRef<VaultAdapter>(new VaultAdapter());
 
@@ -301,6 +306,7 @@ export function SidePanelApp({
   };
 
   const handleRefreshChromeTabs = async () => {
+    onUnlockJudgeDemo?.();
     const tabs = await ingestSelectableTabs(sources, 10);
     if (tabs.length > 0) {
       onSourcesChange(() => tabs);
@@ -309,6 +315,10 @@ export function SidePanelApp({
 
   const executePipeline = async (targetSources: DocumentSource[]) => {
     if (isRunning) return;
+    if (!targetSources.some((s) => s.selected)) {
+      setStatusBanner('Select at least 1 source tab, PDF, or screenshot before running an audit.');
+      return;
+    }
     setIsRunning(true);
     setVaultPurged(false);
     setStatusBanner(null);
@@ -455,12 +465,13 @@ export function SidePanelApp({
   };
 
   const handleRunJudgeDemo = () => {
-    const updated = sources.map((s) => ({
+    onLockJudgeDemo?.();
+    const lockedDemoSources = PROJECT_CHIMERA_SAMPLES.map((s) => ({
       ...s,
-      selected: Boolean(s.isSample),
+      selected: true,
     }));
-    onSourcesChange(() => updated);
-    void executePipeline(updated);
+    onSourcesChange(() => lockedDemoSources);
+    void executePipeline(lockedDemoSources);
   };
 
   const handlePurgeVault = () => {

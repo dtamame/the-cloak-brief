@@ -111,5 +111,13 @@ export async function ingestSelectableTabs(
     });
   }
 
+  // Auto-select up to 3 open tabs if none of the eligible HTTP/HTTPS tabs was active
+  // (e.g. user opened SidePanel while focused on chrome://extensions)
+  if (extracted.length > 0 && !extracted.some((t) => t.selected)) {
+    for (let i = 0; i < Math.min(3, extracted.length); i += 1) {
+      extracted[i].selected = true;
+    }
+  }
+
   return extracted;
 }
