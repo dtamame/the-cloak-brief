@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Privacy-first hybrid AI document briefing powered by Firebase AI Logic.",
+  "description": "CloakBrief: Zero-PII Hybrid AI Firewall — redacts PII & secrets locally via Gemini Nano on Firebase AI Logic, synthesizes tabs, PDFs & images with Cloud Gemini, and rehydrates briefs in RAM.",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
