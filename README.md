@@ -109,11 +109,13 @@ CloakBrief is built exclusively on the official Firebase web SDK (zero legacy `f
      - `chrome://flags/#optimization-guide-on-device-model` -> **Enabled BypassPerfRequirement**
    - Restart Chrome, verify status at `chrome://on-device-internals`, or click **"Warm Up On-Device Nano 4"** / **"Check Nano"** in the CloakBrief header to trigger or re-check `LanguageModel.availability()` without a page reload.
 
-### Built-In Model Fallback & Stalled Download Resilience
-Chrome's Optimization Guide downloads ~2 GB of Gemini Nano 4 weights in the background and can occasionally remain at `downloading` (`0%`) or `unavailable` depending on hardware/disk constraints. CloakBrief handles this cleanly without ever blocking:
-- **Stall Detection & On-Demand Status Check:** Warmup automatically detects a stalled `0%` download after 12 seconds (releasing the spinner) and exposes a **Check Nano** button to re-poll `LanguageModel.availability()` anytime without reloading.
-- **`balanced` (`PREFER_ON_DEVICE`):** Layer 1 strips secrets locally (<5ms), while Layer 2 seamlessly falls back via `firebase/ai` (`CLOUD_FALLBACK · GEMINI`) and Layer 3 streams from Gemini Cloud.
-- **`strict` (`ONLY_ON_DEVICE`) or 1-Click `Local Shield`:** Layer 1 (Regex/Entropy) + Layer 2 (`LOCAL_HEURISTIC_SHIELD`) + local synthesis run **100% inside the browser/extension with 0 bytes of cloud egress**—guaranteeing zero PII leaves the device even while Chrome's on-device weights are still downloading.
+### Built-In Model Fallback, Browser WebGPU Engine & Stalled Download Resilience
+Chrome's Optimization Guide downloads ~2 GB of Gemini Nano 4 weights in the background and can occasionally remain at `downloading` (`0%`) or `unavailable` depending on hardware/disk constraints. CloakBrief provides a clear **4-Tier Local Engine Hierarchy** so you never get blocked:
+1. **`ON_DEVICE · GEMINI NANO 4` (Primary via `firebase/ai`):** Used automatically whenever Chrome's Built-in `LanguageModel` is `available`.
+2. **`ON_DEVICE · WEBGPU` (Opt-In Local Fallback via `@mlc-ai/web-llm`):** When Chrome Nano 4 is stalled at `0%` or `unavailable` and `navigator.gpu` is present, click **Load WebGPU AI** in the header to run a lightweight quantized local LLM (`SmolLM2-360M-Instruct-q4f16_1-MLC`, lazy-loaded and cached in the browser Cache API) directly on your GPU with **0 bytes sent to the cloud** for Layer 2 NER and `strict`/offline synthesis.
+3. **`CLOUD_FALLBACK · GEMINI` (`balanced: PREFER_ON_DEVICE`):** If neither Nano 4 nor WebGPU is active, Layer 1 strips secrets locally (<5ms), while Layer 2/Layer 3 seamlessly execute via `firebase/ai` (`gemini-3.5-flash-lite`).
+4. **`LOCAL_HEURISTIC_SHIELD` (`strict: ONLY_ON_DEVICE` / Offline / `Local Shield`):** Deterministic Regex/Entropy + local semantic NER + local synthesis run **100% in-browser with 0 bytes of cloud egress**.
+- **Stall Detection & On-Demand Check:** Warmup detects a stalled `0%` download after 12 seconds (releasing the spinner) and exposes a **Check Nano** button to re-poll `LanguageModel.availability()` anytime without reloading.
 
 ---
 

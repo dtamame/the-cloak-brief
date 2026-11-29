@@ -14,6 +14,11 @@ import {
 } from './firebase';
 import { runLayer1Firewall } from './layer1Firewall';
 import { extractTextFromIncidentImage } from './imageExtractor';
+import {
+  getLoadedWebGpuModelId,
+  isWebGpuEngineReady,
+  runWebGpuCompletion,
+} from './webGpuEngine';
 import { VaultAdapter } from './vault';
 import type {
   AuditResult,
@@ -185,6 +190,7 @@ export interface SemanticPassOptions {
   privacyMode: PrivacyMode;
   offlineSimulated: boolean;
   localShieldOverride?: boolean;
+  useWebGpuFallback?: boolean;
   remoteConfig: RemoteConfigValues;
   vault: VaultAdapter;
 }
@@ -205,6 +211,7 @@ export interface SynthesisOptions {
   sanitizedDocs: Array<{ id: string; title: string; sanitizedText: string }>;
   privacyMode: PrivacyMode;
   offlineSimulated: boolean;
+  useWebGpuFallback?: boolean;
   remoteConfig: RemoteConfigValues;
   vault: VaultAdapter;
   onStreamChunk?: (accumulatedSanitizedMarkdown: string, ttftMs: number) => void;
@@ -225,6 +232,7 @@ export interface HybridPipelineOptions {
   privacyMode: PrivacyMode;
   offlineSimulated: boolean;
   localShieldOverride?: boolean;
+  useWebGpuFallback?: boolean;
   remoteConfig: RemoteConfigValues;
   vault: VaultAdapter;
   onStageUpdate?: (stages: PipelineStageMetrics) => void;
@@ -237,6 +245,7 @@ export interface ProtectedFollowUpOptions {
   sanitizedBrief: string;
   privacyMode: PrivacyMode;
   offlineSimulated: boolean;
+  useWebGpuFallback?: boolean;
   remoteConfig: RemoteConfigValues;
   vault: VaultAdapter;
   onCloakedQuestion?: (cloakedQuestion: string) => void;
@@ -481,6 +490,7 @@ export async function runSemanticFirewallPass(
     privacyMode,
     offlineSimulated,
     localShieldOverride = false,
+    useWebGpuFallback = false,
     remoteConfig,
     vault,
   } = options;
@@ -497,11 +507,51 @@ export async function runSemanticFirewallPass(
   let inferenceSource: 'ON_DEVICE' | 'IN_CLOUD' | 'NONE' = 'NONE';
   let runtimeWarning: string | null = null;
 
-  // Avoid blocking on a stalled 0% Chrome LanguageModel download in strict ONLY_ON_DEVICE mode
-  const strictNanoReady =
-    privacyMode !== 'strict' || (await detectOnDeviceNanoAvailability()) === 'available';
+  const nanoStatus = await detectOnDeviceNanoAvailability();
+  const useLocalWebGpu =
+    nanoStatus !== 'available' &&
+    !localShieldOverride &&
+    useWebGpuFallback &&
+    isWebGpuEngineReady();
 
-  if (ai && !offlineSimulated && !localShieldOverride && strictNanoReady) {
+  // Priority 2: Opt-in Browser WebGPU Local Engine (0 bytes sent to cloud) when Chrome Nano 4 is unavailable/stalled
+  if (useLocalWebGpu) {
+    try {
+      for (const chunk of chunks) {
+        const prompt = [
+          'Extract contextual sensitive entities NOT already replaced by [PLACEHOLDER_N].',
+          'Categories: PERSON, ORG, CODENAME, METRIC.',
+          'Return ONLY a compact JSON array like [{"value":"Elena Rostova","category":"PERSON"}].',
+          '---',
+          chunk.slice(0, 1600),
+        ].join('\n');
+
+        const gpuRes = await runWebGpuCompletion(prompt, {
+          systemPrompt: 'You are a strict local JSON entity extractor. Output ONLY a JSON array.',
+          maxTokens: 256,
+        });
+        if (ttftMs === 0) {
+          ttftMs = gpuRes.ttftMs;
+        }
+        const gpuEntities = parseSemanticEntitiesJson(gpuRes.text);
+        const applied = applyEntitiesToText(workingText, gpuEntities, vault, sourceTabId);
+        workingText = applied.sanitizedText;
+        totalRedacted += applied.count;
+      }
+      route = 'LOCAL_WEBGPU';
+      executedEngine = 'ON_DEVICE_WEBGPU';
+      inferenceSource = 'ON_DEVICE';
+    } catch {
+      // Graceful fallback to deterministic local shield
+      route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+      executedEngine = 'LOCAL_HEURISTIC_SHIELD';
+      inferenceSource = 'NONE';
+    }
+  } else {
+    // Priority 1 (Chrome Nano 4 via firebase/ai) or Priority 3 (Balanced Cloud Fallback via firebase/ai)
+    const strictNanoReady = privacyMode !== 'strict' || nanoStatus === 'available';
+
+    if (ai && !offlineSimulated && !localShieldOverride && strictNanoReady) {
     const buildHybridParams = (cloudModelName: string): HybridParams => ({
       mode:
         privacyMode === 'strict'
@@ -592,6 +642,7 @@ export async function runSemanticFirewallPass(
         runtimeWarning = formatFirebaseRuntimeError(err);
       }
     }
+  }
   }
 
   // Deterministic semantic safety net ensures 100% coverage in strict/offline/demo mode
@@ -716,8 +767,15 @@ function buildLocalFallbackExecutiveBrief(
 export async function runExecutiveSynthesis(
   options: SynthesisOptions
 ): Promise<SynthesisResult> {
-  const { sanitizedDocs, privacyMode, offlineSimulated, remoteConfig, vault, onStreamChunk } =
-    options;
+  const {
+    sanitizedDocs,
+    privacyMode,
+    offlineSimulated,
+    useWebGpuFallback = false,
+    remoteConfig,
+    vault,
+    onStreamChunk,
+  } = options;
 
   const sanitizedContextBlock = sanitizedDocs
     .map(
@@ -822,11 +880,11 @@ export async function runExecutiveSynthesis(
         runtimeWarning = formatFirebaseRuntimeError(err);
       }
     }
-  } else if (ai && (offlineSimulated || privacyMode === 'strict')) {
-    // Only invoke ONLY_ON_DEVICE model when Chrome Nano 4 weights are actually available;
-    // otherwise skip straight to local fallback so a stalled 0% download never hangs synthesis.
-    const nanoReady = !offlineSimulated && (await detectOnDeviceNanoAvailability()) === 'available';
-    if (nanoReady) {
+  } else if (offlineSimulated || privacyMode === 'strict') {
+    // Priority 1: Chrome Built-in Gemini Nano 4 via firebase/ai ONLY_ON_DEVICE
+    const nanoReady =
+      Boolean(ai) && !offlineSimulated && (await detectOnDeviceNanoAvailability()) === 'available';
+    if (nanoReady && ai) {
       try {
         const localOnlyModel = getGenerativeModel(ai, {
           mode: InferenceMode.ONLY_ON_DEVICE,
@@ -842,6 +900,26 @@ export async function runExecutiveSynthesis(
         route = 'DETERMINISTIC_L1';
         modelName = 'Local Heuristic Shield (0 B egress)';
         runtimeWarning = formatFirebaseRuntimeError(err);
+      }
+    } else if (useWebGpuFallback && isWebGpuEngineReady()) {
+      // Priority 2: Local Browser WebGPU Engine (0 bytes sent to cloud)
+      try {
+        const gpuRes = await runWebGpuCompletion(exactCloudPayload.slice(0, 3200), {
+          systemPrompt:
+            'Synthesize the sanitized documents into a concise Markdown Executive Brief with sections "## Executive Summary", "## Cross-Source Findings", "## Risk Matrix", and "## Recommended Actions". Preserve every [PLACEHOLDER_N] token verbatim.',
+          maxTokens: 512,
+          onStreamChunk,
+        });
+        sanitizedBrief = gpuRes.text || buildLocalFallbackExecutiveBrief(sanitizedDocs, vault);
+        ttftMs = gpuRes.ttftMs;
+        route = 'LOCAL_WEBGPU';
+        modelName = `WebGPU · ${getLoadedWebGpuModelId() ?? 'SmolLM2-360M'} (0 B egress)`;
+      } catch {
+        sanitizedBrief = buildLocalFallbackExecutiveBrief(sanitizedDocs, vault);
+        route = offlineSimulated ? 'OFFLINE_LOCAL' : 'DETERMINISTIC_L1';
+        modelName = offlineSimulated
+          ? 'Offline Local Fallback'
+          : 'Local Heuristic Shield (0 B egress)';
       }
     } else {
       sanitizedBrief = buildLocalFallbackExecutiveBrief(sanitizedDocs, vault);
@@ -884,6 +962,7 @@ export async function runProtectedFollowUp(
     sanitizedBrief,
     privacyMode,
     offlineSimulated,
+    useWebGpuFallback = false,
     remoteConfig,
     vault,
     onCloakedQuestion,
@@ -968,6 +1047,24 @@ export async function runProtectedFollowUp(
     }
   }
 
+  if (!sanitizedAnswer && (offlineSimulated || privacyMode === 'strict') && useWebGpuFallback && isWebGpuEngineReady()) {
+    try {
+      const gpuRes = await runWebGpuCompletion(followUpPrompt.slice(0, 3000), {
+        systemPrompt:
+          'Answer the cloaked question concisely in Markdown using ONLY the provided sanitized context. Preserve every [PLACEHOLDER_N] token verbatim.',
+        maxTokens: 320,
+        onStreamChunk,
+      });
+      if (gpuRes.text) {
+        sanitizedAnswer = gpuRes.text;
+        ttftMs = gpuRes.ttftMs;
+        route = 'LOCAL_WEBGPU';
+      }
+    } catch {
+      // Fall back cleanly to deterministic response below
+    }
+  }
+
   if (!sanitizedAnswer) {
     // Clean deterministic local fallback when offline, strict, or unconfigured
     const tokensInQuestion = cloakedQuestion.match(/\[[A-Z_]+_\d+\]/g) ?? [];
@@ -1008,6 +1105,7 @@ export async function runHybridAuditPipeline(
     privacyMode,
     offlineSimulated,
     localShieldOverride = false,
+    useWebGpuFallback = false,
     remoteConfig,
     vault,
     onStageUpdate,
@@ -1081,13 +1179,14 @@ export async function runHybridAuditPipeline(
     stages.layer2.status = 'running';
     onStageUpdate?.({ ...stages });
 
-    // Layer 2: Semantic Firewall Pass (Gemini Nano 4 / Structured Schema via firebase/ai)
+    // Layer 2: Semantic Firewall Pass (Chrome Nano 4 -> Local WebGPU -> Balanced Cloud -> Local Shield)
     const l2 = await runSemanticFirewallPass({
       sanitizedL1Text: l1.sanitizedText,
       sourceTabId: doc.id,
       privacyMode,
       offlineSimulated,
       localShieldOverride,
+      useWebGpuFallback,
       remoteConfig,
       vault,
     });
@@ -1103,8 +1202,16 @@ export async function runHybridAuditPipeline(
       aggregateL2Engine = 'ON_DEVICE_NANO';
       aggregateL2Source = 'ON_DEVICE';
     } else if (
-      l2.executedEngine === 'CLOUD_FALLBACK_GEMINI' &&
+      l2.executedEngine === 'ON_DEVICE_WEBGPU' &&
       aggregateL2Engine !== 'ON_DEVICE_NANO'
+    ) {
+      aggregateL2Route = 'LOCAL_WEBGPU';
+      aggregateL2Engine = 'ON_DEVICE_WEBGPU';
+      aggregateL2Source = 'ON_DEVICE';
+    } else if (
+      l2.executedEngine === 'CLOUD_FALLBACK_GEMINI' &&
+      aggregateL2Engine !== 'ON_DEVICE_NANO' &&
+      aggregateL2Engine !== 'ON_DEVICE_WEBGPU'
     ) {
       aggregateL2Route = 'CLOUD_GEMINI';
       aggregateL2Engine = 'CLOUD_FALLBACK_GEMINI';
@@ -1161,6 +1268,7 @@ export async function runHybridAuditPipeline(
     sanitizedDocs,
     privacyMode,
     offlineSimulated,
+    useWebGpuFallback,
     remoteConfig,
     vault,
     onStreamChunk,

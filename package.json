@@ -14,6 +14,7 @@
     "build": "npm run typecheck && npm run test && npm run build:ext && npm run build:web"
   },
   "dependencies": {
+    "@mlc-ai/web-llm": "^0.2.89",
     "firebase": "latest",
     "lucide-react": "^0.511.0",
     "pdfjs-dist": "^5.2.133",

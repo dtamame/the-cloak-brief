@@ -19,6 +19,11 @@ import {
   warmUpOnDeviceNano,
 } from '../lib/hybridAi';
 import {
+  DEFAULT_WEBGPU_MODEL_ID,
+  detectWebGpuSupport,
+  loadWebGpuEngine,
+} from '../lib/webGpuEngine';
+import {
   recordComplianceReceipt,
   subscribeComplianceReceipts,
 } from '../lib/complianceLedger';
@@ -37,6 +42,7 @@ import type {
   PrivacyMode,
   RemoteConfigValues,
   VaultEntry,
+  WebGpuEngineState,
 } from '../lib/types';
 
 interface SidePanelAppProps {
@@ -99,6 +105,15 @@ export function SidePanelApp({
     localShieldPreferred: false,
     error: null,
   });
+  const [webGpuState, setWebGpuState] = useState<WebGpuEngineState>({
+    supported: false,
+    enabled: false,
+    status: 'unsupported',
+    modelId: DEFAULT_WEBGPU_MODEL_ID,
+    progress: 0,
+    progressText: '',
+    error: null,
+  });
 
   const refreshFirebase = async (forceReinit = false) => {
     if (forceReinit) {
@@ -132,7 +147,57 @@ export function SidePanelApp({
         stalled: status === 'downloading',
       }));
     });
+    void detectWebGpuSupport().then((gpu) => {
+      setWebGpuState((prev) => ({
+        ...prev,
+        supported: gpu.supported,
+        status: gpu.supported ? 'idle' : 'unsupported',
+      }));
+    });
   }, []);
+
+  const handleLoadWebGpu = async () => {
+    if (!webGpuState.supported || webGpuState.status === 'loading') return;
+    setWebGpuState((prev) => ({
+      ...prev,
+      status: 'loading',
+      progress: 0,
+      progressText: 'Initializing WebGPU…',
+      error: null,
+    }));
+    try {
+      const { modelId } = await loadWebGpuEngine((percent, text) => {
+        setWebGpuState((prev) => ({
+          ...prev,
+          status: percent >= 100 ? 'ready' : 'loading',
+          progress: percent,
+          progressText: text,
+        }));
+      });
+      setWebGpuState({
+        supported: true,
+        enabled: true,
+        status: 'ready',
+        modelId,
+        progress: 100,
+        progressText: `Ready (${modelId})`,
+        error: null,
+      });
+      setNanoReadiness((prev) => ({ ...prev, localShieldPreferred: false }));
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'WebGPU local model load failed — falling back to Local Heuristic Shield.';
+      setWebGpuState((prev) => ({
+        ...prev,
+        status: 'error',
+        enabled: false,
+        error: msg,
+      }));
+      setStatusBanner(`WebGPU fallback notice: ${msg} Deterministic Local Shield remains active.`);
+    }
+  };
 
   const handleWarmUpNano = async () => {
     if (nanoReadiness.isWarmingUp) return;
@@ -258,6 +323,7 @@ export function SidePanelApp({
         privacyMode,
         offlineSimulated,
         localShieldOverride: nanoReadiness.localShieldPreferred,
+        useWebGpuFallback: webGpuState.enabled && webGpuState.status === 'ready',
         remoteConfig: { ...remoteConfig, privacy_mode: privacyMode },
         vault: vaultRef.current,
         onStageUpdate: (nextStages) => {
@@ -327,6 +393,7 @@ export function SidePanelApp({
         sanitizedBrief: audit.sanitizedBrief,
         privacyMode,
         offlineSimulated,
+        useWebGpuFallback: webGpuState.enabled && webGpuState.status === 'ready',
         remoteConfig: { ...remoteConfig, privacy_mode: privacyMode },
         vault: vaultRef.current,
         onCloakedQuestion: (cloaked) => {
@@ -409,6 +476,7 @@ export function SidePanelApp({
         isExtension={isExtension}
         firebaseStatus={firebaseStatus}
         nanoReadiness={nanoReadiness}
+        webGpuState={webGpuState}
         onWarmUpNano={() => void handleWarmUpNano()}
         onCheckNanoStatus={() => void handleCheckNanoStatus()}
         onToggleLocalShield={() =>
@@ -416,6 +484,10 @@ export function SidePanelApp({
             ...prev,
             localShieldPreferred: !prev.localShieldPreferred,
           }))
+        }
+        onLoadWebGpu={() => void handleLoadWebGpu()}
+        onToggleWebGpuEnabled={() =>
+          setWebGpuState((prev) => ({ ...prev, enabled: !prev.enabled }))
         }
         privacyMode={privacyMode}
         onPrivacyModeChange={(mode) => {
@@ -455,7 +527,19 @@ export function SidePanelApp({
               <code className="font-mono text-emerald-300">strict (ONLY_ON_DEVICE)</code> for 100%
               local redaction with 0 B cloud egress.
             </span>
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex flex-wrap shrink-0 items-center gap-1.5">
+              {webGpuState.supported && webGpuState.status !== 'ready' && (
+                <button
+                  type="button"
+                  onClick={() => void handleLoadWebGpu()}
+                  disabled={webGpuState.status === 'loading'}
+                  className="rounded border border-fuchsia-400/60 bg-fuchsia-500/20 px-2 py-0.5 font-semibold text-fuchsia-100 hover:bg-fuchsia-500/30 disabled:opacity-60"
+                >
+                  {webGpuState.status === 'loading'
+                    ? `Loading WebGPU (${webGpuState.progress}%)`
+                    : 'Load Local WebGPU AI'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() =>

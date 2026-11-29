@@ -11,16 +11,25 @@ import {
   Loader2,
   RefreshCw,
   Shield,
+  Zap,
 } from 'lucide-react';
-import type { FirebaseStatus, NanoReadinessState, PrivacyMode } from '../lib/types';
+import type {
+  FirebaseStatus,
+  NanoReadinessState,
+  PrivacyMode,
+  WebGpuEngineState,
+} from '../lib/types';
 
 interface TopStatusBarProps {
   isExtension: boolean;
   firebaseStatus: FirebaseStatus;
   nanoReadiness: NanoReadinessState;
+  webGpuState: WebGpuEngineState;
   onWarmUpNano: () => void;
   onCheckNanoStatus: () => void;
   onToggleLocalShield: () => void;
+  onLoadWebGpu: () => void;
+  onToggleWebGpuEnabled: () => void;
   privacyMode: PrivacyMode;
   onPrivacyModeChange: (mode: PrivacyMode) => void;
   offlineSimulated: boolean;
@@ -32,9 +41,12 @@ export function TopStatusBar({
   isExtension,
   firebaseStatus,
   nanoReadiness,
+  webGpuState,
   onWarmUpNano,
   onCheckNanoStatus,
   onToggleLocalShield,
+  onLoadWebGpu,
+  onToggleWebGpuEnabled,
   privacyMode,
   onPrivacyModeChange,
   offlineSimulated,
@@ -47,6 +59,9 @@ export function TopStatusBar({
       nanoReadiness.status === 'downloading' ||
       nanoReadiness.isWarmingUp);
 
+  const showWebGpuControl =
+    nanoReadiness.status !== 'available' && webGpuState.supported;
+
   const nanoLabel =
     nanoReadiness.status === 'available'
       ? 'Nano 4: Ready'
@@ -58,18 +73,27 @@ export function TopStatusBar({
             ? 'Nano 4: Downloadable'
             : 'Nano 4: Unavailable';
 
+  const usingWebGpu =
+    nanoReadiness.status !== 'available' &&
+    !nanoReadiness.localShieldPreferred &&
+    webGpuState.enabled &&
+    webGpuState.status === 'ready';
+
   const usingLocalShield =
-    offlineSimulated ||
-    privacyMode === 'strict' ||
-    nanoReadiness.localShieldPreferred ||
-    !firebaseStatus.initialized;
+    !usingWebGpu &&
+    (offlineSimulated ||
+      privacyMode === 'strict' ||
+      nanoReadiness.localShieldPreferred ||
+      !firebaseStatus.initialized);
 
   const activeEngineLabel =
     nanoReadiness.status === 'available' && !offlineSimulated && !nanoReadiness.localShieldPreferred
-      ? 'Engine: ON_DEVICE_NANO'
-      : usingLocalShield
-        ? 'Engine: LOCAL_SHIELD (0 B)'
-        : 'Engine: CLOUD_FALLBACK';
+      ? 'ON_DEVICE · GEMINI NANO 4'
+      : usingWebGpu
+        ? 'ON_DEVICE · WEBGPU'
+        : usingLocalShield
+          ? 'LOCAL_HEURISTIC_SHIELD'
+          : 'CLOUD_FALLBACK · GEMINI';
 
   return (
     <header className="border-b border-slate-800/90 bg-slate-950/95 px-3.5 py-2.5 backdrop-blur-md">
@@ -109,16 +133,22 @@ export function TopStatusBar({
                 {nanoLabel}
               </span>
               <span
-                title="Active Layer 2 execution engine based on Chrome Nano 4 availability and privacy policy"
-                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono ${
+                title="Active Layer 2 execution engine: Chrome Nano 4 -> Local WebGPU -> Local Heuristic Shield or Cloud Fallback"
+                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono font-semibold ${
                   nanoReadiness.status === 'available' && !nanoReadiness.localShieldPreferred
-                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                    : usingLocalShield
-                      ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
-                      : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    : usingWebGpu
+                      ? 'border-fuchsia-500/50 bg-fuchsia-500/15 text-fuchsia-200'
+                      : usingLocalShield
+                        ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
+                        : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
                 }`}
               >
-                <Shield className="h-2.5 w-2.5" />
+                {usingWebGpu ? (
+                  <Zap className="h-2.5 w-2.5" />
+                ) : (
+                  <Shield className="h-2.5 w-2.5" />
+                )}
                 {activeEngineLabel}
               </span>
               <span
@@ -137,7 +167,7 @@ export function TopStatusBar({
           </div>
         </div>
 
-        {/* Controls: Warm Up / Check Nano + Local Shield + Privacy Mode + Offline + Config */}
+        {/* Controls: Warm Up / Check Nano + Local WebGPU + Local Shield + Privacy Mode + Offline + Config */}
         <div className="flex flex-wrap items-center gap-1.5">
           {showWarmUp && (
             <button
@@ -162,8 +192,52 @@ export function TopStatusBar({
                 {nanoReadiness.isWarmingUp
                   ? `Warming Up (${nanoReadiness.downloadProgress ?? 0}%)`
                   : nanoReadiness.stalled
-                    ? 'Retry Nano 4 Warmup'
-                    : 'Warm Up On-Device Nano 4'}
+                    ? 'Retry Nano 4'
+                    : 'Warm Up Nano 4'}
+              </span>
+            </button>
+          )}
+
+          {/* Opt-In Browser WebGPU Local AI Fallback */}
+          {showWebGpuControl && (
+            <button
+              type="button"
+              onClick={
+                webGpuState.status === 'ready' ? onToggleWebGpuEnabled : onLoadWebGpu
+              }
+              disabled={webGpuState.status === 'loading'}
+              title={
+                webGpuState.status === 'ready'
+                  ? `Local WebGPU model (${webGpuState.modelId}) loaded in browser cache (0 B egress). Click to toggle.`
+                  : `Load lightweight browser-side WebGPU model (${webGpuState.modelId}) for real on-device inference (0 bytes sent to cloud) when Chrome Nano 4 is stalled/unavailable.`
+              }
+              className={`relative inline-flex items-center gap-1 overflow-hidden rounded-lg border px-2 py-1 text-[10px] font-semibold transition disabled:opacity-80 ${
+                webGpuState.status === 'ready' && webGpuState.enabled
+                  ? 'border-fuchsia-500/60 bg-fuchsia-500/20 text-fuchsia-200'
+                  : webGpuState.status === 'loading'
+                    ? 'border-fuchsia-500/50 bg-fuchsia-500/10 text-fuchsia-200'
+                    : 'border-slate-700 bg-slate-900 text-fuchsia-300 hover:border-fuchsia-500/50 hover:bg-fuchsia-500/10'
+              }`}
+            >
+              {webGpuState.status === 'loading' && (
+                <span
+                  className="pointer-events-none absolute inset-y-0 left-0 bg-fuchsia-500/25 transition-all duration-300"
+                  style={{ width: `${webGpuState.progress}%` }}
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center gap-1">
+                {webGpuState.status === 'loading' ? (
+                  <Loader2 className="h-3 w-3 animate-spin text-fuchsia-300" />
+                ) : (
+                  <Zap className="h-3 w-3" />
+                )}
+                {webGpuState.status === 'loading'
+                  ? `WebGPU ${webGpuState.progress}%`
+                  : webGpuState.status === 'ready'
+                    ? webGpuState.enabled
+                      ? 'WebGPU Active'
+                      : 'WebGPU Ready'
+                    : 'Load WebGPU AI'}
               </span>
             </button>
           )}
@@ -188,7 +262,7 @@ export function TopStatusBar({
               type="button"
               onClick={onToggleLocalShield}
               aria-pressed={nanoReadiness.localShieldPreferred}
-              title="Force 100% local Layer 2 redaction (LOCAL_HEURISTIC_SHIELD, 0 B cloud egress) while Chrome Nano 4 is downloading or unavailable"
+              title="Force 100% deterministic local Layer 2 redaction (LOCAL_HEURISTIC_SHIELD, 0 B cloud egress)"
               className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
                 nanoReadiness.localShieldPreferred
                   ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-200'
