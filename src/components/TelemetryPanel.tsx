@@ -1,4 +1,4 @@
-import { Activity, Cpu, Cloud, Shield, Sliders, ShieldCheck, Zap } from 'lucide-react';
+import { Activity, Cpu, Cloud, Shield, Sliders, ShieldCheck } from 'lucide-react';
 import type {
   AuditResult,
   ExecutedEngine,
@@ -18,14 +18,6 @@ function ExecutedEnginePill({ engine }: { engine: ExecutedEngine }) {
       <span className="inline-flex items-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-300">
         <Cpu className="h-2.5 w-2.5" />
         ON_DEVICE · GEMINI NANO 4 (0 B network)
-      </span>
-    );
-  }
-  if (engine === 'ON_DEVICE_WEBGPU') {
-    return (
-      <span className="inline-flex items-center gap-1 rounded border border-fuchsia-500/50 bg-fuchsia-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-fuchsia-200">
-        <Zap className="h-2.5 w-2.5" />
-        ON_DEVICE · WEBGPU (0 B network)
       </span>
     );
   }

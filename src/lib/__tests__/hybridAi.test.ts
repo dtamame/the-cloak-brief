@@ -143,7 +143,7 @@ describe('Hybrid AI Privacy Pipeline', () => {
     expect(synth.sanitizedBrief).not.toMatch(/\[[A-Z_]+_\d+\]/);
   });
 
-  it('invokes firebase/ai CLOUD_FALLBACK_GEMINI in balanced mode when Nano 4 is downloading and WebGPU is unloaded', async () => {
+  it('invokes firebase/ai CLOUD_FALLBACK_GEMINI in balanced mode when Chrome Nano 4 is syncing', async () => {
     const fakeAi = {} as firebaseAi.AI;
     vi.spyOn(firebaseMod, 'getFirebaseAI').mockReturnValue(fakeAi);
 
@@ -177,7 +177,6 @@ describe('Hybrid AI Privacy Pipeline', () => {
         privacyMode: 'balanced',
         offlineSimulated: false,
         localShieldOverride: false,
-        useWebGpuFallback: false,
         remoteConfig: DEFAULT_REMOTE_CONFIG,
         vault,
       });

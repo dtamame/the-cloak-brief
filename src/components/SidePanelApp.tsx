@@ -19,11 +19,6 @@ import {
   warmUpOnDeviceNano,
 } from '../lib/hybridAi';
 import {
-  DEFAULT_WEBGPU_MODEL_ID,
-  detectWebGpuSupport,
-  loadWebGpuEngine,
-} from '../lib/webGpuEngine';
-import {
   recordComplianceReceipt,
   subscribeComplianceReceipts,
 } from '../lib/complianceLedger';
@@ -43,7 +38,6 @@ import type {
   PrivacyMode,
   RemoteConfigValues,
   VaultEntry,
-  WebGpuEngineState,
 } from '../lib/types';
 
 interface SidePanelAppProps {
@@ -110,15 +104,6 @@ export function SidePanelApp({
     localShieldPreferred: false,
     error: null,
   });
-  const [webGpuState, setWebGpuState] = useState<WebGpuEngineState>({
-    supported: false,
-    enabled: false,
-    status: 'unsupported',
-    modelId: DEFAULT_WEBGPU_MODEL_ID,
-    progress: 0,
-    progressText: '',
-    error: null,
-  });
 
   const refreshFirebase = async (forceReinit = false) => {
     if (forceReinit) {
@@ -152,57 +137,7 @@ export function SidePanelApp({
         stalled: status === 'downloading',
       }));
     });
-    void detectWebGpuSupport().then((gpu) => {
-      setWebGpuState((prev) => ({
-        ...prev,
-        supported: gpu.supported,
-        status: gpu.supported ? 'idle' : 'unsupported',
-      }));
-    });
   }, []);
-
-  const handleLoadWebGpu = async () => {
-    if (!webGpuState.supported || webGpuState.status === 'loading') return;
-    setWebGpuState((prev) => ({
-      ...prev,
-      status: 'loading',
-      progress: 0,
-      progressText: 'Initializing WebGPU…',
-      error: null,
-    }));
-    try {
-      const { modelId } = await loadWebGpuEngine((percent, text) => {
-        setWebGpuState((prev) => ({
-          ...prev,
-          status: percent >= 100 ? 'ready' : 'loading',
-          progress: percent,
-          progressText: text,
-        }));
-      });
-      setWebGpuState({
-        supported: true,
-        enabled: true,
-        status: 'ready',
-        modelId,
-        progress: 100,
-        progressText: `Ready (${modelId})`,
-        error: null,
-      });
-      setNanoReadiness((prev) => ({ ...prev, localShieldPreferred: false }));
-    } catch (err: unknown) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'WebGPU local model load failed — falling back to Local Heuristic Shield.';
-      setWebGpuState((prev) => ({
-        ...prev,
-        status: 'error',
-        enabled: false,
-        error: msg,
-      }));
-      setStatusBanner(`WebGPU fallback notice: ${msg} Deterministic Local Shield remains active.`);
-    }
-  };
 
   const handleWarmUpNano = async () => {
     if (nanoReadiness.isWarmingUp) return;
@@ -333,7 +268,6 @@ export function SidePanelApp({
         privacyMode,
         offlineSimulated,
         localShieldOverride: nanoReadiness.localShieldPreferred,
-        useWebGpuFallback: webGpuState.enabled && webGpuState.status === 'ready',
         remoteConfig: { ...remoteConfig, privacy_mode: privacyMode },
         vault: vaultRef.current,
         onStageUpdate: (nextStages) => {
@@ -403,7 +337,6 @@ export function SidePanelApp({
         sanitizedBrief: audit.sanitizedBrief,
         privacyMode,
         offlineSimulated,
-        useWebGpuFallback: webGpuState.enabled && webGpuState.status === 'ready',
         remoteConfig: { ...remoteConfig, privacy_mode: privacyMode },
         vault: vaultRef.current,
         onCloakedQuestion: (cloaked) => {
@@ -487,7 +420,6 @@ export function SidePanelApp({
         isExtension={isExtension}
         firebaseStatus={firebaseStatus}
         nanoReadiness={nanoReadiness}
-        webGpuState={webGpuState}
         onWarmUpNano={() => void handleWarmUpNano()}
         onCheckNanoStatus={() => void handleCheckNanoStatus()}
         onToggleLocalShield={() =>
@@ -495,10 +427,6 @@ export function SidePanelApp({
             ...prev,
             localShieldPreferred: !prev.localShieldPreferred,
           }))
-        }
-        onLoadWebGpu={() => void handleLoadWebGpu()}
-        onToggleWebGpuEnabled={() =>
-          setWebGpuState((prev) => ({ ...prev, enabled: !prev.enabled }))
         }
         privacyMode={privacyMode}
         onPrivacyModeChange={(mode) => {
@@ -527,54 +455,49 @@ export function SidePanelApp({
           </div>
         )}
 
-        {nanoReadiness.stalled && !offlineSimulated && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-[11px] text-cyan-100">
-            <span>
-              <strong>Chrome Nano 4 download is still at {nanoReadiness.downloadProgress ?? 0}%:</strong>{' '}
-              CloakBrief will never block. In{' '}
-              <code className="font-mono text-emerald-300">balanced (PREFER_ON_DEVICE)</code>, Layer
-              2 seamlessly routes to <code className="font-mono">CLOUD_FALLBACK · GEMINI</code>; or
-              enable <strong>Local Shield</strong> /{' '}
-              <code className="font-mono text-emerald-300">strict (ONLY_ON_DEVICE)</code> for 100%
-              local redaction with 0 B cloud egress.
-            </span>
-            <div className="flex flex-wrap shrink-0 items-center gap-1.5">
-              {webGpuState.supported && webGpuState.status !== 'ready' && (
+        {(nanoReadiness.status === 'downloading' || nanoReadiness.stalled) &&
+          !offlineSimulated && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-[11px] text-cyan-100">
+              <span>
+                <strong>Hybrid Auto-Routing Active:</strong>{' '}
+                {privacyMode === 'strict' || nanoReadiness.localShieldPreferred ? (
+                  <>
+                    <strong>100% Local Deterministic Shield (0 B egress)</strong> active while
+                    Chrome Nano 4 weights sync in the background.
+                  </>
+                ) : (
+                  <>
+                    <strong>Nano 4 Syncing → Cloud Fallback Active</strong> via{' '}
+                    <code className="font-mono text-emerald-300">firebase/ai</code>{' '}
+                    <code className="font-mono">PREFER_ON_DEVICE</code> on Layer-1-scrubbed text.
+                  </>
+                )}
+              </span>
+              <div className="flex flex-wrap shrink-0 items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => void handleLoadWebGpu()}
-                  disabled={webGpuState.status === 'loading'}
-                  className="rounded border border-fuchsia-400/60 bg-fuchsia-500/20 px-2 py-0.5 font-semibold text-fuchsia-100 hover:bg-fuchsia-500/30 disabled:opacity-60"
+                  onClick={() =>
+                    setNanoReadiness((prev) => ({
+                      ...prev,
+                      localShieldPreferred: !prev.localShieldPreferred,
+                    }))
+                  }
+                  className="rounded border border-cyan-400/50 bg-cyan-500/20 px-2 py-0.5 font-semibold text-cyan-100 hover:bg-cyan-500/30"
                 >
-                  {webGpuState.status === 'loading'
-                    ? `Loading WebGPU (${webGpuState.progress}%)`
-                    : 'Load Local WebGPU AI'}
+                  {nanoReadiness.localShieldPreferred
+                    ? 'Switch to Cloud Fallback'
+                    : 'Use Local Shield (0 B)'}
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() =>
-                  setNanoReadiness((prev) => ({
-                    ...prev,
-                    localShieldPreferred: !prev.localShieldPreferred,
-                  }))
-                }
-                className="rounded border border-cyan-400/50 bg-cyan-500/20 px-2 py-0.5 font-semibold text-cyan-100 hover:bg-cyan-500/30"
-              >
-                {nanoReadiness.localShieldPreferred
-                  ? 'Switch to Cloud Fallback'
-                  : 'Use Local Shield (0 B)'}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleCheckNanoStatus()}
-                className="rounded border border-slate-600 bg-slate-900 px-2 py-0.5 font-medium text-slate-200 hover:border-slate-500"
-              >
-                Re-check Nano
-              </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCheckNanoStatus()}
+                  className="rounded border border-slate-600 bg-slate-900 px-2 py-0.5 font-medium text-slate-200 hover:border-slate-500"
+                >
+                  Re-check Nano 4
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
         {(statusBanner || firebaseStatus.error) && (
           <div

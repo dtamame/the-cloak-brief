@@ -11,25 +11,16 @@ import {
   Loader2,
   RefreshCw,
   Shield,
-  Zap,
 } from 'lucide-react';
-import type {
-  FirebaseStatus,
-  NanoReadinessState,
-  PrivacyMode,
-  WebGpuEngineState,
-} from '../lib/types';
+import type { FirebaseStatus, NanoReadinessState, PrivacyMode } from '../lib/types';
 
 interface TopStatusBarProps {
   isExtension: boolean;
   firebaseStatus: FirebaseStatus;
   nanoReadiness: NanoReadinessState;
-  webGpuState: WebGpuEngineState;
   onWarmUpNano: () => void;
   onCheckNanoStatus: () => void;
   onToggleLocalShield: () => void;
-  onLoadWebGpu: () => void;
-  onToggleWebGpuEnabled: () => void;
   privacyMode: PrivacyMode;
   onPrivacyModeChange: (mode: PrivacyMode) => void;
   offlineSimulated: boolean;
@@ -41,12 +32,9 @@ export function TopStatusBar({
   isExtension,
   firebaseStatus,
   nanoReadiness,
-  webGpuState,
   onWarmUpNano,
   onCheckNanoStatus,
   onToggleLocalShield,
-  onLoadWebGpu,
-  onToggleWebGpuEnabled,
   privacyMode,
   onPrivacyModeChange,
   offlineSimulated,
@@ -59,41 +47,29 @@ export function TopStatusBar({
       nanoReadiness.status === 'downloading' ||
       nanoReadiness.isWarmingUp);
 
-  const showWebGpuControl =
-    nanoReadiness.status !== 'available' && webGpuState.supported;
+  const usingLocalShield =
+    offlineSimulated ||
+    privacyMode === 'strict' ||
+    nanoReadiness.localShieldPreferred ||
+    !firebaseStatus.initialized;
 
   const nanoLabel =
     nanoReadiness.status === 'available'
       ? 'Nano 4: Ready'
-      : nanoReadiness.stalled
-        ? `Nano 4: Stalled (${nanoReadiness.downloadProgress ?? 0}%)`
-        : nanoReadiness.status === 'downloading' || nanoReadiness.isWarmingUp
-          ? `Nano 4: Downloading (${nanoReadiness.downloadProgress ?? 0}%)`
+      : nanoReadiness.isWarmingUp
+        ? `Nano 4: Syncing (${nanoReadiness.downloadProgress ?? 0}%)`
+        : nanoReadiness.status === 'downloading'
+          ? 'Nano 4: Syncing'
           : nanoReadiness.status === 'downloadable'
             ? 'Nano 4: Downloadable'
-            : 'Nano 4: Unavailable';
-
-  const usingWebGpu =
-    nanoReadiness.status !== 'available' &&
-    !nanoReadiness.localShieldPreferred &&
-    webGpuState.enabled &&
-    webGpuState.status === 'ready';
-
-  const usingLocalShield =
-    !usingWebGpu &&
-    (offlineSimulated ||
-      privacyMode === 'strict' ||
-      nanoReadiness.localShieldPreferred ||
-      !firebaseStatus.initialized);
+            : 'Nano 4: Hybrid Cloud';
 
   const activeEngineLabel =
     nanoReadiness.status === 'available' && !offlineSimulated && !nanoReadiness.localShieldPreferred
       ? 'ON_DEVICE · GEMINI NANO 4'
-      : usingWebGpu
-        ? 'ON_DEVICE · WEBGPU'
-        : usingLocalShield
-          ? 'LOCAL_HEURISTIC_SHIELD'
-          : 'CLOUD_FALLBACK · GEMINI';
+      : usingLocalShield
+        ? 'LOCAL_HEURISTIC_SHIELD (0 B)'
+        : 'CLOUD_FALLBACK · GEMINI';
 
   return (
     <header className="border-b border-slate-800/90 bg-slate-950/95 px-3.5 py-2.5 backdrop-blur-md">
@@ -122,33 +98,26 @@ export function TopStatusBar({
                 className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono ${
                   nanoReadiness.status === 'available'
                     ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                    : nanoReadiness.stalled ||
-                        nanoReadiness.status === 'downloadable' ||
+                    : nanoReadiness.status === 'downloadable' ||
                         nanoReadiness.status === 'downloading'
-                      ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
-                      : 'border-slate-700 bg-slate-900 text-slate-400'
+                      ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
+                      : 'border-slate-700 bg-slate-900 text-slate-300'
                 }`}
               >
                 <Cpu className="h-2.5 w-2.5" />
                 {nanoLabel}
               </span>
               <span
-                title="Active Layer 2 execution engine: Chrome Nano 4 -> Local WebGPU -> Local Heuristic Shield or Cloud Fallback"
+                title="Active Firebase AI Logic hybrid routing engine"
                 className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono font-semibold ${
                   nanoReadiness.status === 'available' && !nanoReadiness.localShieldPreferred
                     ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                    : usingWebGpu
-                      ? 'border-fuchsia-500/50 bg-fuchsia-500/15 text-fuchsia-200'
-                      : usingLocalShield
-                        ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
-                        : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                    : usingLocalShield
+                      ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300'
+                      : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
                 }`}
               >
-                {usingWebGpu ? (
-                  <Zap className="h-2.5 w-2.5" />
-                ) : (
-                  <Shield className="h-2.5 w-2.5" />
-                )}
+                <Shield className="h-2.5 w-2.5" />
                 {activeEngineLabel}
               </span>
               <span
@@ -167,15 +136,15 @@ export function TopStatusBar({
           </div>
         </div>
 
-        {/* Controls: Warm Up / Check Nano + Local WebGPU + Local Shield + Privacy Mode + Offline + Config */}
+        {/* Controls: Warm Up / Re-check Nano 4 + Local Shield + Privacy Mode + Offline + Config */}
         <div className="flex flex-wrap items-center gap-1.5">
           {showWarmUp && (
             <button
               type="button"
               onClick={onWarmUpNano}
               disabled={nanoReadiness.isWarmingUp}
-              title="Trigger Chrome Built-in Gemini Nano 4 weight download via firebase/ai initializeDeviceModel(); auto-detects stalls so you never hang at 0%."
-              className="relative inline-flex items-center gap-1.5 overflow-hidden rounded-lg border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-80"
+              title="Trigger Chrome Built-in Gemini Nano 4 weight sync via firebase/ai initializeDeviceModel(); Hybrid Auto-Routing keeps you running seamlessly while weights sync."
+              className="relative inline-flex items-center gap-1.5 overflow-hidden rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[10px] font-semibold text-cyan-200 transition hover:bg-cyan-500/20 disabled:opacity-80"
             >
               {nanoReadiness.downloadProgress !== null && (
                 <span
@@ -187,62 +156,16 @@ export function TopStatusBar({
                 {nanoReadiness.isWarmingUp ? (
                   <Loader2 className="h-3 w-3 animate-spin text-emerald-300" />
                 ) : (
-                  <Download className="h-3 w-3 text-amber-300" />
+                  <Download className="h-3 w-3 text-cyan-300" />
                 )}
                 {nanoReadiness.isWarmingUp
-                  ? `Warming Up (${nanoReadiness.downloadProgress ?? 0}%)`
-                  : nanoReadiness.stalled
-                    ? 'Retry Nano 4'
-                    : 'Warm Up Nano 4'}
+                  ? `Syncing Nano 4 (${nanoReadiness.downloadProgress ?? 0}%)`
+                  : 'Warm Up Nano 4'}
               </span>
             </button>
           )}
 
-          {/* Opt-In Browser WebGPU Local AI Fallback */}
-          {showWebGpuControl && (
-            <button
-              type="button"
-              onClick={
-                webGpuState.status === 'ready' ? onToggleWebGpuEnabled : onLoadWebGpu
-              }
-              disabled={webGpuState.status === 'loading'}
-              title={
-                webGpuState.status === 'ready'
-                  ? `Local WebGPU model (${webGpuState.modelId}) loaded in browser cache (0 B egress). Click to toggle.`
-                  : `Load lightweight browser-side WebGPU model (${webGpuState.modelId}) for real on-device inference (0 bytes sent to cloud) when Chrome Nano 4 is stalled/unavailable.`
-              }
-              className={`relative inline-flex items-center gap-1 overflow-hidden rounded-lg border px-2 py-1 text-[10px] font-semibold transition disabled:opacity-80 ${
-                webGpuState.status === 'ready' && webGpuState.enabled
-                  ? 'border-fuchsia-500/60 bg-fuchsia-500/20 text-fuchsia-200'
-                  : webGpuState.status === 'loading'
-                    ? 'border-fuchsia-500/50 bg-fuchsia-500/10 text-fuchsia-200'
-                    : 'border-slate-700 bg-slate-900 text-fuchsia-300 hover:border-fuchsia-500/50 hover:bg-fuchsia-500/10'
-              }`}
-            >
-              {webGpuState.status === 'loading' && (
-                <span
-                  className="pointer-events-none absolute inset-y-0 left-0 bg-fuchsia-500/25 transition-all duration-300"
-                  style={{ width: `${webGpuState.progress}%` }}
-                />
-              )}
-              <span className="relative z-10 inline-flex items-center gap-1">
-                {webGpuState.status === 'loading' ? (
-                  <Loader2 className="h-3 w-3 animate-spin text-fuchsia-300" />
-                ) : (
-                  <Zap className="h-3 w-3" />
-                )}
-                {webGpuState.status === 'loading'
-                  ? `WebGPU ${webGpuState.progress}%`
-                  : webGpuState.status === 'ready'
-                    ? webGpuState.enabled
-                      ? 'WebGPU Active'
-                      : 'WebGPU Ready'
-                    : 'Load WebGPU AI'}
-              </span>
-            </button>
-          )}
-
-          {/* On-Demand Check Nano Status Button */}
+          {/* Compact Re-check Nano 4 Button */}
           <button
             type="button"
             onClick={onCheckNanoStatus}
@@ -253,7 +176,7 @@ export function TopStatusBar({
             <RefreshCw
               className={`h-3 w-3 ${nanoReadiness.isChecking ? 'animate-spin text-cyan-400' : ''}`}
             />
-            <span>Check Nano</span>
+            <span>Re-check Nano 4</span>
           </button>
 
           {/* Local Heuristic Shield Override Toggle (when Nano 4 isn't ready) */}

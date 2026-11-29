@@ -21,13 +21,6 @@ function ExecutedEngineBadge({ engine }: { engine: ExecutedEngine }) {
       </span>
     );
   }
-  if (engine === 'ON_DEVICE_WEBGPU') {
-    return (
-      <span className="inline-flex items-center rounded border border-fuchsia-500/50 bg-fuchsia-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-fuchsia-200">
-        ON_DEVICE · WEBGPU (0 B network)
-      </span>
-    );
-  }
   if (engine === 'CLOUD_FALLBACK_GEMINI') {
     return (
       <span className="inline-flex items-center rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-200">

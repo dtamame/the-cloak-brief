@@ -17,14 +17,12 @@ export type RedactionLayer = 'L1_REGEX' | 'L2_NANO';
 
 export type InferenceRoute =
   | 'LOCAL_NANO'
-  | 'LOCAL_WEBGPU'
   | 'CLOUD_GEMINI'
   | 'OFFLINE_LOCAL'
   | 'DETERMINISTIC_L1';
 
 export type ExecutedEngine =
   | 'ON_DEVICE_NANO'
-  | 'ON_DEVICE_WEBGPU'
   | 'CLOUD_FALLBACK_GEMINI'
   | 'LOCAL_HEURISTIC_SHIELD';
 
@@ -33,18 +31,6 @@ export type NanoAvailability =
   | 'downloadable'
   | 'downloading'
   | 'unavailable';
-
-export type WebGpuStatus = 'unsupported' | 'idle' | 'loading' | 'ready' | 'error';
-
-export interface WebGpuEngineState {
-  supported: boolean;
-  enabled: boolean;
-  status: WebGpuStatus;
-  modelId: string;
-  progress: number;
-  progressText: string;
-  error?: string | null;
-}
 
 export interface NanoReadinessState {
   status: NanoAvailability;
