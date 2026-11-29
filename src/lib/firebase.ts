@@ -57,6 +57,7 @@ let activeAppCheck: AppCheck | null = null;
 let activeRemoteConfig: RemoteConfig | null = null;
 let activeFirestore: Firestore | null = null;
 let activeAI: AI | null = null;
+let activeExtensionDebugToken: string | null = null;
 let cachedRemoteValues: RemoteConfigValues = { ...DEFAULT_REMOTE_CONFIG };
 let inFlightInit: Promise<{ status: FirebaseStatus; remoteConfig: RemoteConfigValues }> | null = null;
 let initializedSignature: string | null = null;
@@ -171,6 +172,106 @@ export function getFirebaseAppCheck(): AppCheck | null {
   return activeAppCheck;
 }
 
+export function getActiveExtensionDebugToken(): string | null {
+  return activeExtensionDebugToken;
+}
+
+/**
+ * Persists a Chrome Extension App Check debug token in `chrome.storage.local`
+ * (when available) and `localStorage` fallback so it survives Side Panel reloads.
+ */
+export async function saveExtensionDebugToken(token: string): Promise<void> {
+  const cleaned = token.trim();
+  if (!cleaned || cleaned.toLowerCase() === 'true') return;
+  activeExtensionDebugToken = cleaned;
+
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    try {
+      await chrome.storage.local.set({ [EXT_DEBUG_TOKEN_KEY]: cleaned });
+    } catch {
+      // Fall through to web storage fallback
+    }
+  }
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(EXT_DEBUG_TOKEN_KEY, cleaned);
+    }
+  } catch {
+    // Ignore restricted storage contexts
+  }
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(EXT_DEBUG_TOKEN_KEY, cleaned);
+    }
+  } catch {
+    // Ignore restricted storage contexts
+  }
+}
+
+/**
+ * Reads any previously persisted Chrome Extension App Check debug token from
+ * `chrome.storage.local` or `localStorage` fallback.
+ */
+export async function readPersistedExtensionDebugToken(): Promise<string | null> {
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    try {
+      const stored = await chrome.storage.local.get(EXT_DEBUG_TOKEN_KEY);
+      const saved = stored[EXT_DEBUG_TOKEN_KEY];
+      if (typeof saved === 'string' && saved.trim().length >= 16) {
+        return saved.trim();
+      }
+    } catch {
+      // Fall through to localStorage fallback
+    }
+  }
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const saved = window.localStorage.getItem(EXT_DEBUG_TOKEN_KEY);
+      if (saved && saved.trim().length >= 16) {
+        return saved.trim();
+      }
+    }
+  } catch {
+    // Ignore restricted storage contexts
+  }
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      const saved = window.sessionStorage.getItem(EXT_DEBUG_TOKEN_KEY);
+      if (saved && saved.trim().length >= 16) {
+        return saved.trim();
+      }
+    }
+  } catch {
+    // Ignore restricted storage contexts
+  }
+  return null;
+}
+
+export async function clearExtensionDebugToken(): Promise<void> {
+  activeExtensionDebugToken = null;
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    try {
+      await chrome.storage.local.remove(EXT_DEBUG_TOKEN_KEY);
+    } catch {
+      // Ignore
+    }
+  }
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(EXT_DEBUG_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.removeItem(EXT_DEBUG_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore
+  }
+}
+
 /**
  * Forces a fresh App Check token exchange (bypassing memory & IndexedDB caches).
  * Used automatically to recover from stale/expired token 401/403 responses.
@@ -178,6 +279,7 @@ export function getFirebaseAppCheck(): AppCheck | null {
 export async function refreshAppCheckTokenOnAuthError(): Promise<boolean> {
   if (!activeAppCheck) return false;
   try {
+    await clearStaleAppCheckIndexedDb();
     const result = await getAppCheckToken(activeAppCheck, true);
     return Boolean(result?.token && result.token.split('.').length === 3);
   } catch (err: unknown) {
@@ -187,17 +289,46 @@ export async function refreshAppCheckTokenOnAuthError(): Promise<boolean> {
 }
 
 /**
- * Clears stale cached App Check tokens from IndexedDB so an outdated or invalid
- * extension token can never linger across reloads or debug token updates.
+ * Clears stale cached App Check tokens from IndexedDB (`firebase-app-check-database`)
+ * using an active `readwrite` store clear (which never gets blocked by open connections)
+ * followed by best-effort database deletion.
  */
-async function clearStaleAppCheckIndexedDb(): Promise<void> {
+export async function clearStaleAppCheckIndexedDb(): Promise<void> {
   if (typeof indexedDB === 'undefined') return;
   try {
     await new Promise<void>((resolve) => {
-      const req = indexedDB.deleteDatabase('firebase-app-check-database');
-      req.onsuccess = () => resolve();
-      req.onerror = () => resolve();
-      req.onblocked = () => resolve();
+      const openReq = indexedDB.open('firebase-app-check-database');
+      openReq.onsuccess = () => {
+        const db = openReq.result;
+        try {
+          if (db.objectStoreNames.contains('firebase-app-check-store')) {
+            const tx = db.transaction('firebase-app-check-store', 'readwrite');
+            tx.objectStore('firebase-app-check-store').clear();
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onerror = () => {
+              db.close();
+              resolve();
+            };
+            return;
+          }
+        } catch {
+          // Ignore store clear errors
+        }
+        db.close();
+        resolve();
+      };
+      openReq.onerror = () => resolve();
+      openReq.onblocked = () => resolve();
+    });
+
+    await new Promise<void>((resolve) => {
+      const delReq = indexedDB.deleteDatabase('firebase-app-check-database');
+      delReq.onsuccess = () => resolve();
+      delReq.onerror = () => resolve();
+      delReq.onblocked = () => resolve();
     });
   } catch {
     // Ignore IndexedDB errors in restricted contexts
@@ -247,50 +378,28 @@ async function resolveExtensionDebugTokenAsync(
 ): Promise<string> {
   const configured = config.appCheckDebugToken?.trim();
   if (configured && configured.toLowerCase() !== 'true') {
-    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-      void chrome.storage.local.set({ [EXT_DEBUG_TOKEN_KEY]: configured }).catch(() => {});
-    }
+    await saveExtensionDebugToken(configured);
     return configured;
   }
 
-  // Check chrome.storage.local for a previously saved extension debug token
-  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-    try {
-      const stored = await chrome.storage.local.get(EXT_DEBUG_TOKEN_KEY);
-      const saved = stored[EXT_DEBUG_TOKEN_KEY];
-      if (typeof saved === 'string' && saved.trim().length >= 16) {
-        return saved.trim();
-      }
-    } catch {
-      // Ignore storage access errors
-    }
+  const persisted = await readPersistedExtensionDebugToken();
+  if (persisted) {
+    activeExtensionDebugToken = persisted;
+    return persisted;
   }
 
   if (typeof self !== 'undefined') {
     const existingGlobal = (self as unknown as AppCheckDebugGlobal).FIREBASE_APPCHECK_DEBUG_TOKEN;
     if (typeof existingGlobal === 'string' && existingGlobal.trim().length >= 16) {
-      return existingGlobal.trim();
+      const trimmed = existingGlobal.trim();
+      await saveExtensionDebugToken(trimmed);
+      return trimmed;
     }
   }
 
-  try {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      const cached = window.sessionStorage.getItem(EXT_DEBUG_TOKEN_KEY);
-      if (cached && cached.length >= 16) {
-        return cached;
-      }
-      const generated = crypto.randomUUID().toUpperCase();
-      window.sessionStorage.setItem(EXT_DEBUG_TOKEN_KEY, generated);
-      if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-        void chrome.storage.local.set({ [EXT_DEBUG_TOKEN_KEY]: generated }).catch(() => {});
-      }
-      return generated;
-    }
-  } catch {
-    // Fallback to ephemeral UUID if storage is restricted
-  }
-
-  return crypto.randomUUID().toUpperCase();
+  const generated = crypto.randomUUID().toUpperCase();
+  await saveExtensionDebugToken(generated);
+  return generated;
 }
 
 /**
@@ -307,6 +416,8 @@ export async function exchangeExtensionDebugToken(
   )}/apps/${encodeURIComponent(config.appId)}:exchangeDebugToken?key=${encodeURIComponent(
     config.apiKey
   )}`;
+
+  const tokenPrefix = `${debugToken.slice(0, 8)}…`;
 
   const res = await fetch(endpoint, {
     method: 'POST',
@@ -327,30 +438,35 @@ export async function exchangeExtensionDebugToken(
     }
 
     console.error('[CloakBrief][AppCheck] :exchangeDebugToken failed', {
-      httpStatus: res.status,
+      status: res.status,
       projectId: config.projectId,
       appId: config.appId,
-      debugTokenPrefix: `${debugToken.slice(0, 8)}…`,
-      serverMessage,
+      debugTokenPrefix: tokenPrefix,
+      message: serverMessage,
     });
 
     if (res.status === 403 || res.status === 401) {
       throw new Error(
-        `App Check debug token rejected (HTTP ${res.status} — ${serverMessage}). Register token "${debugToken}" in Firebase Console → App Check → Apps → Manage debug tokens, or paste your registered UUID in Config.`
+        `App Check debug token "${tokenPrefix}" rejected for appId "${config.appId}" (HTTP ${res.status} — ${serverMessage}). Register token "${debugToken}" under Firebase Console → App Check → Apps → Manage debug tokens, or paste a registered UUID in Config.`
       );
     }
     throw new Error(
-      `App Check debug exchange failed (HTTP ${res.status}): ${serverMessage}`
+      `App Check debug exchange failed for appId "${config.appId}" with token "${tokenPrefix}" (HTTP ${res.status}): ${serverMessage}`
     );
   }
 
   const data = (await res.json()) as { token?: string; ttl?: string };
   if (!data.token || data.token.split('.').length !== 3) {
     console.error('[CloakBrief][AppCheck] Unexpected non-JWT response from :exchangeDebugToken', {
+      projectId: config.projectId,
+      appId: config.appId,
+      debugTokenPrefix: tokenPrefix,
       hasToken: Boolean(data.token),
       ttl: data.ttl,
     });
-    throw new Error('App Check debug exchange returned an invalid non-JWT token.');
+    throw new Error(
+      `App Check debug exchange returned an invalid non-JWT token for appId "${config.appId}".`
+    );
   }
 
   return {
@@ -422,8 +538,9 @@ export async function initializeFirebaseServices(forceReinit = false): Promise<{
 
         if (isExtRuntime) {
           const extDebugToken = await resolveExtensionDebugTokenAsync(config);
+          activeExtensionDebugToken = extDebugToken;
           console.info(
-            `[CloakBrief] Chrome Extension MV3 App Check CustomProvider active (debug token: ${extDebugToken})`
+            `[CloakBrief] Chrome Extension MV3 App Check CustomProvider active (appId: ${config.appId}, tokenPrefix: ${extDebugToken.slice(0, 8)}…)`
           );
 
           // Clear stale cached IndexedDB tokens before initializing CustomProvider
@@ -435,7 +552,11 @@ export async function initializeFirebaseServices(forceReinit = false): Promise<{
           delete debugTarget.FIREBASE_APPCHECK_DEBUG_TOKEN;
 
           const extensionProvider = new CustomProvider({
-            getToken: () => exchangeExtensionDebugToken(config, extDebugToken),
+            getToken: () =>
+              exchangeExtensionDebugToken(
+                config,
+                activeExtensionDebugToken ?? extDebugToken
+              ),
           });
 
           activeAppCheck = initializeAppCheck(activeApp, {
@@ -448,13 +569,13 @@ export async function initializeFirebaseServices(forceReinit = false): Promise<{
           try {
             const exchanged = await getAppCheckToken(activeAppCheck, true);
             if (!exchanged?.token || exchanged.token.split('.').length !== 3) {
-              appCheckNotice = `Chrome Extension App Check returned an invalid token. Open Config and paste a registered debug UUID (or register "${extDebugToken}" in Firebase Console → App Check → Apps → Manage debug tokens).`;
+              appCheckNotice = `App Check debug token "${extDebugToken.slice(0, 8)}…" failed for appId "${config.appId}". Open Config and paste a registered debug UUID (or register "${extDebugToken}" in Firebase Console → App Check → Apps → Manage debug tokens).`;
             }
           } catch (probeErr: unknown) {
             const detail = probeErr instanceof Error ? probeErr.message : String(probeErr);
-            appCheckNotice = detail.includes('Register token')
+            appCheckNotice = detail.includes('appId')
               ? detail
-              : `Chrome Extension App Check debug token "${extDebugToken}" is not registered yet. Register it in Firebase Console → App Check → Apps → Manage debug tokens, or open Config and paste your registered UUID.`;
+              : `App Check debug token "${extDebugToken.slice(0, 8)}…" rejected for appId "${config.appId}". Register "${extDebugToken}" in Firebase Console → App Check → Apps → Manage debug tokens, or open Config and paste your registered UUID.`;
           }
         } else {
           const allowDebugToken =

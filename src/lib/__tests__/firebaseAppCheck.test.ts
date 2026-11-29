@@ -66,7 +66,7 @@ describe('Chrome Extension MV3 App Check CustomProvider Helpers', () => {
         },
         '11111111-2222-4333-8444-555555555555'
       )
-    ).rejects.toThrow(/Register token "11111111-2222-4333-8444-555555555555"/);
+    ).rejects.toThrow(/11111111….*1:169133783264:web:2d02a371188f2b9c08f885/);
   });
 
   it('rejects non-JWT raw UUID responses from debug exchange to prevent 401 errors', async () => {

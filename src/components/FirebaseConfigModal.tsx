@@ -1,8 +1,14 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { X, Shield, KeyRound, CheckCircle2, RotateCcw } from 'lucide-react';
 import {
+  clearExtensionDebugToken,
   clearRuntimeFirebaseConfig,
+  getActiveExtensionDebugToken,
   getActiveFirebaseConfig,
+  isChromeExtensionRuntime,
+  readPersistedExtensionDebugToken,
+  refreshAppCheckTokenOnAuthError,
+  saveExtensionDebugToken,
   setRuntimeFirebaseConfig,
 } from '../lib/firebase';
 import type { FirebaseRuntimeConfig, FirebaseStatus } from '../lib/types';
@@ -21,6 +27,7 @@ export function FirebaseConfigModal({
   onConfigUpdated,
 }: FirebaseConfigModalProps) {
   const existing = getActiveFirebaseConfig().config;
+  const isExt = isChromeExtensionRuntime();
 
   const [apiKey, setApiKey] = useState(existing?.apiKey ?? '');
   const [projectId, setProjectId] = useState(existing?.projectId ?? '');
@@ -35,12 +42,45 @@ export function FirebaseConfigModal({
   );
   const [saving, setSaving] = useState(false);
 
+  // Sync latest config + persisted extension debug token every time the modal opens
+  useEffect(() => {
+    if (!open) return;
+    const active = getActiveFirebaseConfig().config;
+    setApiKey(active?.apiKey ?? '');
+    setProjectId(active?.projectId ?? '');
+    setAppId(active?.appId ?? '');
+    setAuthDomain(active?.authDomain ?? '');
+    setMessagingSenderId(active?.messagingSenderId ?? '');
+    setAppCheckSiteKey(active?.appCheckSiteKey ?? '');
+
+    const rawToken =
+      active?.appCheckDebugToken?.toLowerCase() === 'true'
+        ? ''
+        : (active?.appCheckDebugToken ?? '');
+
+    if (rawToken) {
+      setAppCheckDebugToken(rawToken);
+    } else if (isExt) {
+      const memToken = getActiveExtensionDebugToken();
+      if (memToken) {
+        setAppCheckDebugToken(memToken);
+      } else {
+        void readPersistedExtensionDebugToken().then((saved) => {
+          if (saved) setAppCheckDebugToken(saved);
+        });
+      }
+    } else {
+      setAppCheckDebugToken('');
+    }
+  }, [open, isExt]);
+
   if (!open) return null;
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!apiKey.trim() || !projectId.trim() || !appId.trim()) return;
     setSaving(true);
+    const trimmedDebugToken = appCheckDebugToken.trim();
     const runtimeConfig: FirebaseRuntimeConfig = {
       apiKey: apiKey.trim(),
       projectId: projectId.trim(),
@@ -50,10 +90,14 @@ export function FirebaseConfigModal({
       messagingSenderId: messagingSenderId.trim(),
       appCheckSiteKey: appCheckSiteKey.trim() || undefined,
       appCheckProvider: 'enterprise',
-      appCheckDebugToken: appCheckDebugToken.trim() || undefined,
+      appCheckDebugToken: trimmedDebugToken || undefined,
     };
     setRuntimeFirebaseConfig(runtimeConfig);
+    if (isExt && trimmedDebugToken && trimmedDebugToken.toLowerCase() !== 'true') {
+      await saveExtensionDebugToken(trimmedDebugToken);
+    }
     await onConfigUpdated();
+    await refreshAppCheckTokenOnAuthError();
     setSaving(false);
     onClose();
   };
@@ -61,6 +105,9 @@ export function FirebaseConfigModal({
   const handleResetDemo = async () => {
     setSaving(true);
     clearRuntimeFirebaseConfig();
+    if (isExt) {
+      await clearExtensionDebugToken();
+    }
     setApiKey('');
     setProjectId('');
     setAppId('');
@@ -102,29 +149,30 @@ export function FirebaseConfigModal({
           {/* Status Banner */}
           <div
             className={`mb-4 flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-xs ${
-              firebaseStatus.initialized
+              firebaseStatus.initialized && !firebaseStatus.error
                 ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
                 : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
             }`}
           >
-            {firebaseStatus.initialized ? (
+            {firebaseStatus.initialized && !firebaseStatus.error ? (
               <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
             ) : (
               <Shield className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
             )}
-            <div>
+            <div className="min-w-0">
               <div className="font-semibold">
                 {firebaseStatus.initialized
                   ? `Connected to Firebase AI Logic (${firebaseStatus.source} config)`
                   : 'Running in Local Judge Demo Mode (No .env.local required)'}
               </div>
               <p className="mt-0.5 text-[11px] opacity-85">
-                Runtime credentials pasted here are stored strictly in{' '}
-                <code className="font-mono">sessionStorage</code> and wiped when the tab closes.
+                {isExt
+                  ? 'Chrome Extension MV3 uses a CSP-safe CustomProvider to exchange your registered App Check debug UUID directly for a live JWT (persisted in chrome.storage.local).'
+                  : 'Runtime credentials pasted here are stored strictly in sessionStorage and wiped when the tab closes.'}
               </p>
               {firebaseStatus.error && (
-                <p className="mt-1 font-mono text-[10px] text-rose-300">
-                  Error: {firebaseStatus.error}
+                <p className="mt-1 break-words font-mono text-[10px] text-rose-300">
+                  {firebaseStatus.error}
                 </p>
               )}
             </div>
@@ -189,12 +237,12 @@ export function FirebaseConfigModal({
                 />
               </label>
               <label className="block text-[11px] font-medium text-slate-300">
-                App Check Debug Token (optional)
+                App Check Debug Token {isExt ? '(Registered UUID)' : '(optional)'}
                 <input
                   type="text"
                   value={appCheckDebugToken}
                   onChange={(e) => setAppCheckDebugToken(e.target.value)}
-                  placeholder="true or UUID"
+                  placeholder="Paste registered App Check UUID"
                   className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
                 />
               </label>
@@ -208,7 +256,7 @@ export function FirebaseConfigModal({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-500 hover:text-white"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                Use Local Judge Demo Mode
+                Reset Session Overrides
               </button>
 
               <div className="flex items-center gap-2">
@@ -224,7 +272,7 @@ export function FirebaseConfigModal({
                   disabled={saving || !apiKey.trim() || !projectId.trim() || !appId.trim()}
                   className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
                 >
-                  {saving ? 'Connecting...' : 'Save to Session & Connect'}
+                  {saving ? 'Exchanging JWT…' : 'Save & Verify Connection'}
                 </button>
               </div>
             </div>

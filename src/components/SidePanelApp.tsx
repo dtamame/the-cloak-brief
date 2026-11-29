@@ -98,6 +98,9 @@ export function SidePanelApp({
   });
 
   const refreshFirebase = async (forceReinit = false) => {
+    if (forceReinit) {
+      setStatusBanner(null);
+    }
     const { status, remoteConfig: fetchedRemote } = await initializeFirebaseServices(forceReinit);
     setFirebaseStatus(status);
     setRemoteConfig(fetchedRemote);
